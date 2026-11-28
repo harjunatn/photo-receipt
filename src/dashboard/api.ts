@@ -234,6 +234,8 @@ export interface FranchiseRow extends Franchise {
   ai_monthly_limit: number;
   /** AI versions made this calendar month. */
   ai_month: number;
+  /** The platform's own line at the bottom of this franchise's receipts is printed. On unless the platform owner switched it off. */
+  receipt_line: boolean;
   /** Titip saldo: the franchise chose to have its QRIS paid into the platform's DOKU account. */
   wallet_enabled: boolean;
   /** The platform owner stopped titip saldo for this franchise. */
@@ -244,12 +246,29 @@ export interface FranchiseRow extends Franchise {
   wallet_available: number;
 }
 
+/** One franchise as an admin grup sees it in its list: how it is doing, without what only the platform owner manages. */
+export type GroupFranchiseRow = Pick<
+  FranchiseRow,
+  'id' | 'name' | 'active' | 'paid_until' | 'state' | 'created_at' | 'devices' | 'devices_online' | 'last_seen_at' | 'sessions_30d' | 'revenue_30d'
+>;
+
+/** What an admin grup has besides the pages of each franchise it watches. */
+export interface GroupApi {
+  listFranchises(): Promise<{ today: string; graceDays: number; franchises: GroupFranchiseRow[] }>;
+  getPlatform(): Promise<PlatformConfig>;
+}
+
 export interface MemberRow {
   user_id: string;
   email: string;
   created_at: string;
   last_sign_in_at: string | null;
   must_change_password: boolean;
+}
+
+/** An admin grup's account, with the ids of the franchises it watches. */
+export interface GroupRow extends MemberRow {
+  franchises: string[];
 }
 
 /** What the payment setup page shows of a franchise's DOKU keys: never the secret parts. */
@@ -308,7 +327,9 @@ export interface Account {
   superadmin: boolean;
   /** Finance staff: sees and settles payout requests, and nothing of any franchise's dashboard. */
   finance: boolean;
-  /** The franchise this account administers; null for the platform owner and for finance staff. */
+  /** Admin grup: watches the franchises the platform owner picked for it, and changes nothing there. */
+  group: boolean;
+  /** The franchise this account administers; null for the platform owner, finance staff and an admin grup. */
   franchise: Franchise | null;
   mustChangePassword: boolean;
 }
@@ -322,6 +343,8 @@ export interface OwnerApi {
   email: string;
   /** The platform owner, looking at this franchise. */
   superadmin: boolean;
+  /** An admin grup looking at this franchise: everything is shown, and nothing can be changed. */
+  readOnly: boolean;
   franchise: Franchise;
   signOut(): Promise<void>;
   changePassword(password: string): Promise<void>;
@@ -391,8 +414,17 @@ export interface AdminApi extends PayoutApi {
   removeMember(userId: string): Promise<void>;
   getPlatform(): Promise<PlatformConfig>;
   savePlatform(config: PlatformConfig): Promise<void>;
+  /** Shows or hides the platform's line at the bottom of one franchise's receipts. */
+  setFranchiseReceiptLine(id: string, shown: boolean): Promise<void>;
   /** Lets one franchise choose titip saldo, or stops it there (which also switches it off). */
   allowFranchiseWallet(id: string, allowed: boolean): Promise<void>;
+  /** Admin grup: accounts that watch the franchises picked for them. Returns the new account's id. */
+  listGroups(): Promise<GroupRow[]>;
+  addGroup(email: string, password: string): Promise<string>;
+  /** Replaces the franchises one admin grup watches. */
+  setGroupFranchises(userId: string, franchiseIds: string[]): Promise<void>;
+  setGroupPassword(userId: string, password: string): Promise<void>;
+  removeGroup(userId: string): Promise<void>;
   /** Finance staff: accounts that only open the payouts page. */
   listFinance(): Promise<MemberRow[]>;
   addFinance(email: string, password: string): Promise<void>;
@@ -443,9 +475,12 @@ const DEVICE_COLUMNS = 'id,name,code,pin,pin_fails,frames,active,status,token_ha
 /** What the dashboard says when the thing asked for no longer exists, e.g. a franchise that was deleted. */
 export const NOT_FOUND = 'Data itu tidak ditemukan.';
 
+/** What the dashboard says when the account may not see or do what it asked for, e.g. a franchise that is no longer its to watch. */
+export const FORBIDDEN = 'Akun ini tidak punya izin untuk itu.';
+
 const FUNCTION_ERRORS: Record<string, string> = {
   'signed-out': 'Sesi masuk sudah habis. Masuk lagi.',
-  forbidden: 'Akun ini tidak punya izin untuk itu.',
+  forbidden: FORBIDDEN,
   'not-found': NOT_FOUND,
   'email-taken': 'Email itu sudah dipakai akun lain.',
   'bad-request': 'Permintaan tidak lengkap.',
@@ -482,11 +517,12 @@ function checked<T>(result: { data: unknown; error: { message: string } | null }
 
 /** Asks the database who the signed-in account is. */
 export async function loadAccount(db: SupabaseClient, email: string): Promise<Account> {
-  const me = checked<{ superadmin?: boolean; finance?: boolean; must_change_password?: boolean; franchise?: Franchise | null }>(await db.rpc('whoami'));
+  const me = checked<{ superadmin?: boolean; finance?: boolean; group?: boolean; must_change_password?: boolean; franchise?: Franchise | null }>(await db.rpc('whoami'));
   return {
     email,
     superadmin: me.superadmin === true,
     finance: me.finance === true,
+    group: me.group === true,
     franchise: me.franchise ?? null,
     mustChangePassword: me.must_change_password === true,
   };
@@ -504,12 +540,34 @@ async function readPlatform(db: SupabaseClient): Promise<PlatformConfig> {
   return completePlatform(row?.config);
 }
 
+/** What an admin grup is told when a page still tries to change something. */
+export const READ_ONLY = 'Admin grup hanya bisa melihat. Perubahan dilakukan oleh admin franchise itu atau pemilik platform.';
+
+const CHANGES = [
+  'dokuSave', 'dokuTest', 'dokuClear', 'saveFrame', 'deleteFrame', 'createDevice', 'updateDevice', 'deleteDevice',
+  'createVouchers', 'deleteVoucher', 'saveOutlet', 'walletChoose', 'walletSaveBank', 'walletRequest',
+] as const satisfies readonly (keyof OwnerApi)[];
+
+/**
+ * A franchise as an admin grup may see it: every call that would change something refuses at once,
+ * with a sentence that says why. The server refuses them as well; this only spares the round trip.
+ */
+export function watchOnly(api: OwnerApi): OwnerApi {
+  const refuse = async () => {
+    throw new Error(READ_ONLY);
+  };
+  return { ...api, readOnly: true, ...Object.fromEntries(CHANGES.map((name) => [name, refuse])) };
+}
+
 export function createSupabaseApi(db: SupabaseClient, account: Account, franchise: Franchise): OwnerApi {
   const fid = franchise.id;
-  return {
+  // An admin grup reads; the platform owner and the franchise's own admin also change.
+  const watching = account.group && !account.superadmin;
+  const api: OwnerApi = {
     demo: false,
     email: account.email,
     superadmin: account.superadmin,
+    readOnly: false,
     franchise,
     async signOut() {
       await db.auth.signOut();
@@ -549,6 +607,11 @@ export function createSupabaseApi(db: SupabaseClient, account: Account, franchis
       unwrap(await db.from('frames').delete().eq('franchise_id', fid).eq('id', id).select('id'));
     },
     async listDevices() {
+      if (watching) {
+        // Without the code and PIN that pair a tablet: those are not for someone who only watches.
+        const reply = checked<{ devices: Omit<Device, 'code' | 'pin' | 'pin_fails'>[] }>(await db.rpc('view_devices', { p_franchise: fid }));
+        return reply.devices.map((device) => ({ ...device, status: device.status ?? {}, code: '', pin: '', pin_fails: 0 }));
+      }
       const rows = unwrap(await db.from('devices').select(DEVICE_COLUMNS).eq('franchise_id', fid).order('created_at'));
       return (rows as (Omit<Device, 'paired'> & { token_hash: string | null })[]).map(({ token_hash, ...device }) => ({
         ...device,
@@ -708,6 +771,7 @@ export function createSupabaseApi(db: SupabaseClient, account: Account, franchis
       checked(await db.rpc('wallet_request', { p_franchise: fid, p_amount: amount }));
     },
   };
+  return watching ? watchOnly(api) : api;
 }
 
 /** The payouts page's data, for the platform owner and for finance staff alike. */
@@ -739,6 +803,20 @@ function payoutApi(db: SupabaseClient): PayoutApi {
 /** What finance staff get: the payouts, and the platform's name for the page's heading. */
 export type FinanceApi = PayoutApi & { getPlatform(): Promise<PlatformConfig> };
 
+export function createSupabaseGroupApi(db: SupabaseClient): GroupApi {
+  return {
+    async listFranchises() {
+      const reply = checked<{ today: string; grace_days: number; franchises: GroupFranchiseRow[] }>(await db.rpc('group_overview'));
+      return {
+        today: reply.today,
+        graceDays: reply.grace_days,
+        franchises: reply.franchises.map((row) => ({ ...row, revenue_30d: Number(row.revenue_30d), sessions_30d: Number(row.sessions_30d) })),
+      };
+    },
+    getPlatform: () => readPlatform(db),
+  };
+}
+
 export function createSupabaseFinanceApi(db: SupabaseClient): FinanceApi {
   return { ...payoutApi(db), getPlatform: () => readPlatform(db) };
 }
@@ -760,6 +838,8 @@ export function createSupabaseAdminApi(db: SupabaseClient): AdminApi {
           ai_enabled: row.ai_enabled === true,
           ai_monthly_limit: Number.isInteger(row.ai_monthly_limit) ? row.ai_monthly_limit : DEFAULT_AI_MONTHLY_LIMIT,
           ai_month: Number(row.ai_month) || 0,
+          // Shown unless it was switched off: also while the server's schema is older than this page.
+          receipt_line: row.receipt_line !== false,
           wallet_enabled: row.wallet_enabled === true,
           wallet_blocked: row.wallet_blocked === true,
           wallet_agreed_at: row.wallet_agreed_at ?? null,
@@ -793,8 +873,26 @@ export function createSupabaseAdminApi(db: SupabaseClient): AdminApi {
     async savePlatform(config) {
       unwrap(await db.from('platform').update({ config }).eq('id', 1).select('id'));
     },
+    async setFranchiseReceiptLine(id, shown) {
+      checked(await db.rpc('admin_franchise_receipt_line', { p_franchise: id, p_shown: shown }));
+    },
     async allowFranchiseWallet(id, allowed) {
       checked(await db.rpc('admin_franchise_wallet_allow', { p_franchise: id, p_allowed: allowed }));
+    },
+    async listGroups() {
+      return checked<{ users: GroupRow[] }>(await db.rpc('admin_groups')).users.map((user) => ({ ...user, franchises: user.franchises ?? [] }));
+    },
+    async addGroup(email, password) {
+      return (await callFunction<{ user_id: string }>(db, 'admin', { action: 'group-add', email, password })).user_id;
+    },
+    async setGroupFranchises(userId, franchiseIds) {
+      checked(await db.rpc('admin_group_set', { p_user: userId, p_franchises: franchiseIds }));
+    },
+    async setGroupPassword(userId, password) {
+      await callFunction(db, 'admin', { action: 'group-password', user_id: userId, password });
+    },
+    async removeGroup(userId) {
+      await callFunction(db, 'admin', { action: 'group-remove', user_id: userId });
     },
     async listFinance() {
       return checked<{ users: MemberRow[] }>(await db.rpc('admin_finance')).users;

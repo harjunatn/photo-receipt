@@ -123,11 +123,17 @@ export function FrameSets({ api }: PageProps) {
     <>
       <PageHead
         title="Galeri Frame"
-        lead="Frame bawaan dan frame buatanmu sendiri. Centang Aktif untuk frame yang ditawarkan ke tamu di booth yang dipilih; urutannya sama dengan urutan di layar tamu."
+        lead={
+          api.readOnly
+            ? 'Frame bawaan dan frame buatan franchise ini, dengan yang ditawarkan ke tamu di booth yang dipilih dan urutannya di layar tamu.'
+            : 'Frame bawaan dan frame buatanmu sendiri. Centang Aktif untuk frame yang ditawarkan ke tamu di booth yang dipilih; urutannya sama dengan urutan di layar tamu.'
+        }
       >
-        <button class="btn small primary" onClick={() => setEditing(null)}>
-          + Tambah frame
-        </button>
+        {!api.readOnly && (
+          <button class="btn small primary" onClick={() => setEditing(null)}>
+            + Tambah frame
+          </button>
+        )}
       </PageHead>
 
       <LoadState load={load} />
@@ -146,16 +152,18 @@ export function FrameSets({ api }: PageProps) {
             ))}
           </div>
           {draft.length === 0 && <p class="banner">Tidak ada frame yang aktif, jadi tablet menawarkan semua frame.</p>}
-          <div class="row">
-            <button class="btn small primary" disabled={busy || !dirty} onClick={() => void save([device.id])}>
-              Simpan untuk {device.name}
-            </button>
-            {devices.length > 1 && (
-              <button class="btn small" disabled={busy} onClick={() => void save(devices.map((d) => d.id))}>
-                Terapkan ke semua booth
+          {!api.readOnly && (
+            <div class="row">
+              <button class="btn small primary" disabled={busy || !dirty} onClick={() => void save([device.id])}>
+                Simpan untuk {device.name}
               </button>
-            )}
-          </div>
+              {devices.length > 1 && (
+                <button class="btn small" disabled={busy} onClick={() => void save(devices.map((d) => d.id))}>
+                  Terapkan ke semua booth
+                </button>
+              )}
+            </div>
+          )}
         </section>
       )}
 
@@ -177,6 +185,12 @@ export function FrameSets({ api }: PageProps) {
                     <p class="hint">
                       <span class="tag">Nonaktif</span> Dimatikan lewat Edit, jadi tidak dikirim ke tablet mana pun.
                     </p>
+                  ) : api.readOnly ? (
+                    device && (
+                      <p class="hint">
+                        {position >= 0 ? <span class="tag ok">Aktif · urutan {position + 1}</span> : <span class="tag">Tidak aktif di booth ini</span>}
+                      </p>
+                    )
                   ) : (
                     device && (
                       <Check
@@ -186,7 +200,7 @@ export function FrameSets({ api }: PageProps) {
                       />
                     )
                   )}
-                  {position >= 0 && (
+                  {position >= 0 && !api.readOnly && (
                     <div class="row">
                       <button class="btn small" disabled={position === 0} onClick={() => move(frame.id, -1)}>
                         ↑ Naik
@@ -197,7 +211,7 @@ export function FrameSets({ api }: PageProps) {
                       <span class="tag">Urutan {position + 1}</span>
                     </div>
                   )}
-                  {mine && (
+                  {mine && !api.readOnly && (
                     <div class="row">
                       <button class="btn small" disabled={busy} onClick={() => setEditing(mine)}>
                         Edit

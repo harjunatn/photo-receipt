@@ -8,10 +8,12 @@ import { ToastHost } from '../ui/components';
 import { BoothIcon, GalleryIcon, HistoryIcon, HomeIcon, LayersIcon, PayoutIcon, ScanIcon, SlidersIcon, StoreIcon, TicketIcon, WalletIcon } from '../ui/icons';
 import {
   changeOwnPassword,
+  FORBIDDEN,
   NOT_FOUND,
   createSupabaseAdminApi,
   createSupabaseApi,
   createSupabaseFinanceApi,
+  createSupabaseGroupApi,
   getClient,
   loadAccount,
   type Account,
@@ -19,12 +21,14 @@ import {
   type FinanceApi,
   type Franchise,
   type FranchiseStatus,
+  type GroupApi,
   type OwnerApi,
 } from './api';
 import { createDemo } from './demo';
 import { Devices } from './Devices';
 import { FrameSets } from './FrameSets';
 import { Franchises } from './Franchises';
+import { GroupFranchises } from './Groups';
 import { Overview } from './Overview';
 import { OutletSettings } from './OutletSettings';
 import { Payments } from './Payments';
@@ -55,7 +59,10 @@ const ADMIN_PAGES = [
   { id: 'platform', label: 'Pengaturan platform', icon: LayersIcon, view: PlatformSettings },
 ] as const;
 
-export type PageId = (typeof FRANCHISE_PAGES)[number]['id'] | (typeof ADMIN_PAGES)[number]['id'];
+/** The one page an admin grup has besides those of each franchise it watches: the list of them. */
+const GROUP_PAGE = { id: 'grup', label: 'Franchise Saya', icon: StoreIcon } as const;
+
+export type PageId = (typeof FRANCHISE_PAGES)[number]['id'] | (typeof ADMIN_PAGES)[number]['id'] | typeof GROUP_PAGE.id;
 export interface PageProps {
   api: OwnerApi;
   go: (page: PageId) => void;
@@ -85,7 +92,7 @@ const atFinance = () => location.hash.startsWith('#finance');
 function pageFromHash(): PageId | null {
   if (atFinance()) return 'pencairan';
   const wanted = location.hash.split('/')[1];
-  return [...FRANCHISE_PAGES, ...ADMIN_PAGES].find((page) => page.id === wanted)?.id ?? null;
+  return [...FRANCHISE_PAGES, ...ADMIN_PAGES, GROUP_PAGE].find((page) => page.id === wanted)?.id ?? null;
 }
 
 function savedChoice(): Franchise | null {
@@ -113,8 +120,9 @@ export function Dashboard() {
 
   useEffect(() => {
     if (demoData) {
-      // The example opened at "#finance" shows what finance staff see.
-      setAccount(atFinance() ? demoData.financeAccount : demoData.account);
+      // The example opened at "#finance" shows what finance staff see, and with "?demo=grup" what an admin grup sees.
+      const asGroup = new URLSearchParams(location.search).get('demo') === 'grup';
+      setAccount(atFinance() ? demoData.financeAccount : asGroup ? demoData.groupAccount : demoData.account);
       setPhase('ready');
       return;
     }
@@ -134,7 +142,7 @@ export function Dashboard() {
       try {
         const me = await loadAccount(db, email);
         setAccount(me);
-        setPhase(me.superadmin || me.franchise || me.finance ? 'ready' : 'denied');
+        setPhase(me.superadmin || me.franchise || me.finance || me.group ? 'ready' : 'denied');
       } catch {
         setPhase('denied');
       }
@@ -147,15 +155,22 @@ export function Dashboard() {
     return () => data.subscription.unsubscribe();
   }, [demoData]);
 
-  const franchise = account?.superadmin ? chosen : (account?.franchise ?? null);
+  // An admin grup watches the franchises picked for it: like the platform owner it chooses which one to look at,
+  // and unlike the platform owner it changes nothing there and has none of the platform's own pages.
+  const groupOnly = account !== null && account.group && !account.superadmin;
+  const franchise = account?.superadmin || groupOnly ? chosen : (account?.franchise ?? null);
   const admin = useMemo<AdminApi | null>(
     () => (!account?.superadmin ? null : demoData ? demoData.admin : createSupabaseAdminApi(getClient())),
     [account, demoData],
   );
+  const groupApi = useMemo<GroupApi | null>(
+    () => (!groupOnly ? null : demoData ? demoData.group : createSupabaseGroupApi(getClient())),
+    [groupOnly, demoData],
+  );
   const api = useMemo<OwnerApi | null>(() => {
     if (!account || !franchise) return null;
-    return demoData ? demoData.apiFor(franchise) : createSupabaseApi(getClient(), account, franchise);
-  }, [account, franchise?.id, franchise?.name, demoData]);
+    return demoData ? demoData.apiFor(franchise, groupOnly) : createSupabaseApi(getClient(), account, franchise);
+  }, [account, franchise?.id, franchise?.name, demoData, groupOnly]);
 
   // Finance staff get the payouts and nothing else: no franchise is ever opened for them.
   const financeOnly = account !== null && account.finance && !account.superadmin;
@@ -175,13 +190,13 @@ export function Dashboard() {
 
   // The platform's name heads the menu; it is the owner's to change.
   useEffect(() => {
-    const source = admin ?? financeApi ?? api;
+    const source = admin ?? financeApi ?? groupApi ?? api;
     if (!source) return;
     void source
       .getPlatform()
       .then((platform) => setPlatformName(platform.name))
       .catch(() => undefined);
-  }, [admin, financeApi, api]);
+  }, [admin, financeApi, groupApi, api]);
 
   // The browser tab says whose dashboard this is.
   useEffect(() => {
@@ -204,8 +219,10 @@ export function Dashboard() {
     try {
       return await api.status();
     } catch (cause) {
-      // The franchise the platform owner had open was deleted meanwhile: back to the list.
-      if (admin && cause instanceof Error && cause.message === NOT_FOUND) forget();
+      // The franchise the platform owner had open was deleted meanwhile, or is no longer one the admin grup
+      // watches (or never was: the browser remembered it from another account): back to the list.
+      const gone = cause instanceof Error && (cause.message === NOT_FOUND || cause.message === FORBIDDEN);
+      if (gone && (admin || groupOnly)) forget();
       throw cause;
     }
   }, [api]);
@@ -348,19 +365,22 @@ export function Dashboard() {
     );
   }
 
-  // Without a franchise picked, the platform owner starts at the list of franchises.
-  const fallback: PageId = admin && !franchise ? 'franchise' : 'ringkasan';
-  const wanted = page ?? fallback;
+  // Without a franchise picked, the platform owner and an admin grup start at their list of franchises.
+  const fallback: PageId = !franchise && admin ? 'franchise' : !franchise && groupApi ? GROUP_PAGE.id : 'ringkasan';
+  const asked = page ?? fallback;
+  // A page of another role, typed into the address bar, is simply not there.
+  const wanted: PageId = (asked === GROUP_PAGE.id && !groupApi) || (ADMIN_PAGES.some((entry) => entry.id === asked) && !admin) ? fallback : asked;
   const adminPage = ADMIN_PAGES.find((entry) => entry.id === wanted);
   const franchisePage = FRANCHISE_PAGES.find((entry) => entry.id === wanted);
-  const current: PageId = adminPage && !admin ? 'ringkasan' : wanted;
+  const groupPage = wanted === GROUP_PAGE.id && groupApi !== null;
+  const current: PageId = wanted;
 
   return (
     <div class="dash">
       <nav class="dash-nav">
         <div class="dash-brand">
           <b>{platformName}</b>
-          <span class="pill">{admin ? 'Superadmin' : 'Dashboard'}</span>
+          <span class="pill">{admin ? 'Superadmin' : groupApi ? 'Admin grup' : 'Dashboard'}</span>
         </div>
         <div class="dash-links">
           {admin && (
@@ -377,6 +397,15 @@ export function Dashboard() {
                   )}
                 </button>
               ))}
+            </>
+          )}
+          {groupApi && (
+            <>
+              <span class="dash-group">Grup</span>
+              <button class={current === GROUP_PAGE.id ? 'on' : ''} onClick={() => go(GROUP_PAGE.id)}>
+                <GROUP_PAGE.icon />
+                {GROUP_PAGE.label}
+              </button>
             </>
           )}
           {franchise && (
@@ -397,13 +426,27 @@ export function Dashboard() {
       <main class="dash-main">
         <header class="dash-top">
           <div class="dash-crumb">
-            <span>{adminPage && admin ? 'Platform' : (franchise?.name ?? 'Platform')}</span>
-            <span>{(adminPage ?? franchisePage ?? FRANCHISE_PAGES[0]).label}</span>
+            <span>{adminPage && admin ? 'Platform' : groupPage ? 'Grup' : (franchise?.name ?? 'Platform')}</span>
+            <span>{groupPage ? GROUP_PAGE.label : (adminPage ?? franchisePage ?? FRANCHISE_PAGES[0]).label}</span>
           </div>
           <AccountMenu email={account.email} leave={demoData ? 'Tutup contoh' : 'Keluar'} onLeave={signOut} />
         </header>
-        {demoData && <p class="banner">Ini data contoh. Tidak ada yang tersimpan, dan semuanya kembali seperti semula saat halaman dimuat ulang.</p>}
-        {adminPage && admin ? (
+        {demoData && (
+          <p class="banner">
+            Ini data contoh{groupApi ? ', dilihat sebagai admin grup' : ''}. Tidak ada yang tersimpan, dan semuanya kembali seperti semula saat
+            halaman dimuat ulang.
+          </p>
+        )}
+        {groupPage && groupApi ? (
+          <GroupFranchises
+            api={groupApi}
+            current={franchise}
+            open={(next) => {
+              choose(next);
+              go('ringkasan');
+            }}
+          />
+        ) : adminPage && admin ? (
           <adminPage.view
             key={adminPage.id}
             admin={admin}
@@ -428,6 +471,14 @@ export function Dashboard() {
                 </button>
               </p>
             )}
+            {groupApi && (
+              <p class="banner">
+                Kamu memantau franchise <b>{franchise.name}</b> sebagai admin grup: semuanya bisa dilihat, tidak ada yang bisa diubah.{' '}
+                <button class="link" onClick={() => go(GROUP_PAGE.id)}>
+                  Ganti franchise
+                </button>
+              </p>
+            )}
             <SubscriptionBanner status={status.data} superadmin={admin !== null} />
             {(() => {
               const View = (franchisePage ?? FRANCHISE_PAGES[0]).view;
@@ -439,7 +490,7 @@ export function Dashboard() {
             <h2>Pilih franchise dulu</h2>
             <p class="hint">Halaman ini menampilkan data satu franchise. Buka daftar franchise, lalu pilih yang ingin dilihat.</p>
             <div class="row">
-              <button class="btn small primary" onClick={() => go('franchise')}>
+              <button class="btn small primary" onClick={() => go(groupApi ? GROUP_PAGE.id : 'franchise')}>
                 Ke daftar franchise
               </button>
             </div>

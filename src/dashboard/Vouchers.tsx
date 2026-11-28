@@ -193,50 +193,52 @@ export function Vouchers({ api }: PageProps) {
         ))}
       </div>
 
-      <form class="panel" onSubmit={(event) => void create(event)}>
-        <h2>Buat voucher</h2>
-        <div class="filters">
-          <label class="field">
-            <span>Jumlah</span>
-            <input type="number" inputMode="numeric" min={1} max={500} value={count} onInput={(event) => setCount(event.currentTarget.value)} />
-          </label>
-          <label class="field">
-            <span>Awalan kode</span>
-            <input type="text" maxLength={8} value={prefix} onInput={(event) => setPrefix(event.currentTarget.value.toUpperCase())} />
-          </label>
-          <label class="field">
-            <span>Berlaku (hari, 0 = selamanya)</span>
-            <input type="number" inputMode="numeric" min={0} max={3650} value={validDays} onInput={(event) => setValidDays(event.currentTarget.value)} />
-          </label>
-          <label class="field">
-            <span>Catatan (opsional)</span>
-            <input type="text" maxLength={60} value={label} placeholder="Promo pembukaan" onInput={(event) => setLabel(event.currentTarget.value)} />
-          </label>
-        </div>
-        <div class="row">
-          <button class="btn small primary" disabled={busy}>
-            {busy ? 'Membuat…' : `Buat ${wanted >= 1 ? wanted : ''} voucher`}
-          </button>
-        </div>
-        {fresh.length > 0 && (
-          <div class="panel">
-            <div class="row">
-              <b class="grow">{fresh.length} kode baru</b>
-              <button type="button" class="btn small" onClick={() => void copyFresh()}>
-                Salin semua
-              </button>
-              <button
-                type="button"
-                class="btn small"
-                onClick={() => download('voucher-baru.csv', new Blob([toCsv([['kode'], ...fresh.map((code) => [code])])], { type: 'text/csv' }))}
-              >
-                Unduh CSV
-              </button>
-            </div>
-            <p class="mono codes">{fresh.join('   ')}</p>
+      {!api.readOnly && (
+        <form class="panel" onSubmit={(event) => void create(event)}>
+          <h2>Buat voucher</h2>
+          <div class="filters">
+            <label class="field">
+              <span>Jumlah</span>
+              <input type="number" inputMode="numeric" min={1} max={500} value={count} onInput={(event) => setCount(event.currentTarget.value)} />
+            </label>
+            <label class="field">
+              <span>Awalan kode</span>
+              <input type="text" maxLength={8} value={prefix} onInput={(event) => setPrefix(event.currentTarget.value.toUpperCase())} />
+            </label>
+            <label class="field">
+              <span>Berlaku (hari, 0 = selamanya)</span>
+              <input type="number" inputMode="numeric" min={0} max={3650} value={validDays} onInput={(event) => setValidDays(event.currentTarget.value)} />
+            </label>
+            <label class="field">
+              <span>Catatan (opsional)</span>
+              <input type="text" maxLength={60} value={label} placeholder="Promo pembukaan" onInput={(event) => setLabel(event.currentTarget.value)} />
+            </label>
           </div>
-        )}
-      </form>
+          <div class="row">
+            <button class="btn small primary" disabled={busy}>
+              {busy ? 'Membuat…' : `Buat ${wanted >= 1 ? wanted : ''} voucher`}
+            </button>
+          </div>
+          {fresh.length > 0 && (
+            <div class="panel">
+              <div class="row">
+                <b class="grow">{fresh.length} kode baru</b>
+                <button type="button" class="btn small" onClick={() => void copyFresh()}>
+                  Salin semua
+                </button>
+                <button
+                  type="button"
+                  class="btn small"
+                  onClick={() => download('voucher-baru.csv', new Blob([toCsv([['kode'], ...fresh.map((code) => [code])])], { type: 'text/csv' }))}
+                >
+                  Unduh CSV
+                </button>
+              </div>
+              <p class="mono codes">{fresh.join('   ')}</p>
+            </div>
+          )}
+        </form>
+      )}
 
       <section class={`panel ${load.loading ? 'busy' : ''}`}>
         <div class="row">
@@ -300,7 +302,7 @@ export function Vouchers({ api }: PageProps) {
                       <td>{row.expires_at ? dateOnly(row.expires_at) : 'Selamanya'}</td>
                       <td>{row.used_at ? `${dateTime(row.used_at)}${row.used_by_name ? ` · ${row.used_by_name}` : ''}` : '—'}</td>
                       <td class="num" style={{ whiteSpace: 'nowrap' }}>
-                        {confirmDelete === row.code ? (
+                        {api.readOnly ? null : confirmDelete === row.code ? (
                           <button class="link danger" onClick={() => void remove(row.code)}>
                             Yakin hapus?
                           </button>

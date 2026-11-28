@@ -870,6 +870,28 @@ html.dashboard .payout-request h3 {
   font-weight: 600;
 }
 
+/* A fieldset used only to switch a whole form off at once: no frame, no spacing of its own. */
+html.dashboard fieldset.bare {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+/* One admin grup in the platform owner's list: the account, then the franchises it watches. */
+html.dashboard .group-member {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 0;
+  border-bottom: 1px solid var(--d-row-line);
+}
+
+html.dashboard .group-member .member {
+  padding: 0;
+  border-bottom: 0;
+}
+
 /* The conditions of titip saldo, read before agreeing to them. */
 html.dashboard .terms {
   display: grid;

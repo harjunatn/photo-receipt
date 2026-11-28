@@ -198,8 +198,18 @@ franchise sebelumnya. Yang diatur di tablet itu sendiri (printer, sesi, teks str
 - **Menghentikan franchise:** matikan *Franchise aktif*. Semua booth-nya berhenti menerima tamu, apa pun tanggalnya.
 - **Melihat sebagai franchise:** **Buka dashboard-nya** membuka semua menu franchise itu. Superadmin bisa mengubah apa
   pun di dalamnya, termasuk melihat hasil foto tamunya; sebaiknya ini disebut di perjanjian franchise.
+- **Admin grup:** akun untuk orang yang memantau beberapa franchise menggantikanmu, misalnya pengawas satu wilayah.
+  Dibuat di menu **Franchise → Admin grup** (email, lalu password sementara dan tautannya lewat **Salin semua**);
+  sesudah itu pilih franchise yang dipantaunya dan tekan **Simpan**. Ia masuk di dashboard yang sama, mendapat menu
+  **Franchise Saya** berisi franchise pilihanmu, dan bisa membuka dashboard tiap franchise itu. Ia **hanya melihat**:
+  tidak bisa mengubah pengaturan, harga, voucher, frame, tablet, rekening, atau mengajukan pencairan, tidak melihat
+  kode pemasangan dan PIN tablet maupun kunci DOKU, tidak melihat franchise lain, dan tidak punya menu Franchise,
+  Pencairan, atau Pengaturan platform. Database yang menolaknya, bukan hanya tombolnya yang disembunyikan. Satu email
+  satu peran: superadmin, admin franchise, admin grup, atau keuangan.
 - **Merek platform:** tulisan kecil di layar tamu (misalnya "didukung oleh jepretin") dan baris paling bawah struk
-  (misalnya `@jepretin`) tampil di semua booth dan tidak bisa diubah franchise. Judul, kutipan dan teks struk lainnya
+  (misalnya `@jepretin`) tampil di semua booth dan tidak bisa diubah franchise. Baris di struk bisa kamu matikan untuk
+  satu franchise yang memakai mereknya sendiri: **Franchise → Atur → Merek platform di struk**. Bawaannya menyala
+  untuk semua; kalau dimatikan, struk, video slideshow, dan versi koran franchise itu tercetak tanpa baris tersebut. Judul, kutipan dan teks struk lainnya
   tetap milik tiap tablet franchise.
 
 Petugas di tiap booth juga bisa melihat penjualan **tablet itu sendiri** dari ⚙ → PIN → tab **Dashboard** (omzet hari
@@ -602,7 +612,7 @@ manual.
   `https://<alamat-aplikasi>/#finance` dan hanya mendapat halaman Pencairan: pengajuan, rekening tujuan, saldo tiap
   franchise, dan tombol tandai/tolak. Ia tidak bisa membuka dashboard, transaksi, foto, atau pengaturan franchise mana
   pun, tidak bisa mengubah biaya, dan tidak bisa menyalakan atau menghentikan titip saldo; database menolaknya, bukan hanya menunya yang
-  disembunyikan. Satu email satu peran: superadmin, admin franchise, atau keuangan. Riwayat pencairan mencatat siapa
+  disembunyikan. Satu email satu peran: superadmin, admin franchise, admin grup, atau keuangan. Riwayat pencairan mencatat siapa
   yang menandai tiap pengajuan (kolom **Oleh**).
 - Tunai, voucher, dan QRIS manual tidak lewat dompet. Berhenti memakai titip saldo menghentikan QRIS baru masuk ke
   dompet; saldo yang sudah ada tetap bisa dicairkan.

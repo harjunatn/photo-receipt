@@ -42,13 +42,25 @@ interface Existing {
   user_id?: string;
   superadmin?: boolean;
   finance?: boolean;
+  group?: boolean;
   franchise_id?: string | null;
 }
+
+/**
+ * The accounts that are neither the platform owner nor a franchise's admin: finance staff and
+ * admin grup. They are made, re-keyed and removed the same way; only where the role is kept differs.
+ */
+const STAFF = {
+  finance: { add: 'svc_finance_add', flag: 'svc_finance_flag', remove: 'svc_finance_remove' },
+  group: { add: 'svc_group_add', flag: 'svc_group_flag', remove: 'svc_group_remove' },
+} as const;
+type StaffKind = keyof typeof STAFF;
 
 /** Why an email cannot be given a new role, or '' when its login has none. One account, one role. */
 function takenBy(existing: Existing): string {
   if (existing.superadmin) return 'Email itu adalah akun superadmin.';
   if (existing.finance) return 'Email itu sudah menjadi akun keuangan.';
+  if (existing.group) return 'Email itu sudah menjadi admin grup.';
   if (existing.franchise_id) return 'Email itu sudah menjadi admin sebuah franchise.';
   return '';
 }
@@ -57,7 +69,7 @@ const authError = (reply: { body: Record<string, unknown>; status: number }) => 
 
 /**
  * admin, for the superadmin only: creates, re-keys and removes the accounts of
- * franchise admins and of finance staff, and deletes a franchise together with
+ * franchise admins, finance staff and admin grup, and deletes a franchise together with
  * its admins' logins. Passwords are chosen by the superadmin and handed over;
  * the dashboard then asks the account to choose its own.
  */
@@ -100,7 +112,11 @@ export async function handleAdmin(input: Record<string, unknown>, bearer: string
   }
 
   // Finance staff: an account that only handles payouts. It belongs to no franchise and is no superadmin.
-  if (input.action === 'finance-add') {
+  // "finance-add", "group-password", ...: the role, then what to do with one of its accounts.
+  const [kind, verb] = text(input.action).split('-');
+  const staff = kind === 'finance' || kind === 'group' ? STAFF[kind as StaffKind] : null;
+
+  if (staff && verb === 'add') {
     const email = text(input.email).trim().toLowerCase();
     if (!EMAIL.test(email) || email.length > 200) return refuse('email', 'Alamat email tidak sah.');
     if (weak) return refuse('password', 'Password minimal 8 karakter.');
@@ -116,7 +132,7 @@ export async function handleAdmin(input: Record<string, unknown>, bearer: string
     const made = await authAdmin(env, fetchFn, 'POST', 'users', { email, password, email_confirm: true });
     const userId = text(made.body.id);
     if (!made.ok || !UUID.test(userId)) return refuse('auth', `Supabase Auth menolak: ${authError(made)}`);
-    const added = await rpc<{ ok?: boolean; error?: string }>(env, fetchFn, 'svc_finance_add', { p_user: userId, p_temp: true });
+    const added = await rpc<{ ok?: boolean; error?: string }>(env, fetchFn, staff.add, { p_user: userId, p_temp: true });
     if (!added.ok) {
       await authAdmin(env, fetchFn, 'DELETE', `users/${userId}`).catch(() => undefined);
       return refuse('email-taken');
@@ -124,23 +140,23 @@ export async function handleAdmin(input: Record<string, unknown>, bearer: string
     return { status: 200, body: { ok: true, user_id: userId } };
   }
 
-  if (input.action === 'finance-password' || input.action === 'finance-remove') {
+  if (staff && (verb === 'password' || verb === 'remove')) {
     const userId = text(input.user_id);
     if (!UUID.test(userId)) return refuse('bad-request');
-    const target = await rpc<{ finance?: boolean; superadmin?: boolean; franchise_id?: string | null }>(env, fetchFn, 'svc_member_of', { p_user: userId });
-    // Only finance accounts are managed here; a superadmin or a franchise admin is never touched.
-    if (!target.finance || target.superadmin || target.franchise_id) return refuse('not-found');
+    const target = await rpc<Existing>(env, fetchFn, 'svc_member_of', { p_user: userId });
+    // Only accounts of the role that was named are managed here; a superadmin, a franchise admin or the other role is never touched.
+    if (target[kind as StaffKind] !== true || target.superadmin || target.franchise_id) return refuse('not-found');
 
-    if (input.action === 'finance-password') {
+    if (verb === 'password') {
       if (weak) return refuse('password', 'Password minimal 8 karakter.');
       const updated = await authAdmin(env, fetchFn, 'PUT', `users/${userId}`, { password });
       if (!updated.ok) return refuse('auth', `Supabase Auth menolak: ${authError(updated)}`);
-      await rpc(env, fetchFn, 'svc_finance_flag', { p_user: userId, p_temp: true });
+      await rpc(env, fetchFn, staff.flag, { p_user: userId, p_temp: true });
       return { status: 200, body: { ok: true } };
     }
 
-    // The role goes first: even if deleting the login fails, the account can no longer see any payout.
-    await rpc(env, fetchFn, 'svc_finance_remove', { p_user: userId });
+    // The role goes first: even if deleting the login fails, the account can no longer see anything.
+    await rpc(env, fetchFn, staff.remove, { p_user: userId });
     const deleted = await authAdmin(env, fetchFn, 'DELETE', `users/${userId}`);
     return { status: 200, body: { ok: true, login_deleted: deleted.ok } };
   }
@@ -163,9 +179,9 @@ export async function handleAdmin(input: Record<string, unknown>, bearer: string
   if (input.action === 'member-password' || input.action === 'member-remove') {
     const userId = text(input.user_id);
     if (!UUID.test(userId)) return refuse('bad-request');
-    const target = await rpc<{ franchise_id?: string | null; superadmin?: boolean; finance?: boolean }>(env, fetchFn, 'svc_member_of', { p_user: userId });
-    // Only franchise admins are managed here; a superadmin or finance account is never touched.
-    if (!target.franchise_id || target.superadmin || target.finance) return refuse('not-found');
+    const target = await rpc<Existing>(env, fetchFn, 'svc_member_of', { p_user: userId });
+    // Only franchise admins are managed here; a superadmin, finance account or admin grup is never touched.
+    if (!target.franchise_id || target.superadmin || target.finance || target.group) return refuse('not-found');
 
     if (input.action === 'member-password') {
       if (weak) return refuse('password', 'Password minimal 8 karakter.');

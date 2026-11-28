@@ -18,6 +18,8 @@ function world() {
   ]);
   // Finance staff: user id -> still on the password the superadmin handed over.
   const finance = new Map<string, boolean>([[FINA, false]]);
+  // Admin grup, made in the tests that need one: user id -> still on the password the superadmin handed over.
+  const groups = new Map<string, boolean>();
   const members = new Map<string, { franchise: string; temp: boolean }>([[ANI, { franchise: FRANCHISE_A, temp: false }]]);
   const franchises = new Set([FRANCHISE_A, FRANCHISE_B]);
   const calls: string[] = [];
@@ -30,8 +32,10 @@ function world() {
     const body = init.body ? JSON.parse(String(init.body)) : {};
 
     if (url === `${ENV.supabaseUrl}/auth/v1/user`) {
-      const who = { 'jwt-super': SUPER, 'jwt-ani': ANI, 'jwt-fina': FINA }[headers.Authorization.replace('Bearer ', '')];
-      return who ? reply(200, { id: who, email: users.get(who)!.email }) : reply(401, { msg: 'invalid JWT' });
+      const token = headers.Authorization.replace('Bearer ', '');
+      // "jwt-id-<user id>" signs in as an account made during the test.
+      const who = token.startsWith('jwt-id-') ? token.slice(7) : { 'jwt-super': SUPER, 'jwt-ani': ANI, 'jwt-fina': FINA }[token];
+      return who && users.has(who) ? reply(200, { id: who, email: users.get(who)!.email }) : reply(401, { msg: 'invalid JWT' });
     }
     if (url.startsWith(`${ENV.supabaseUrl}/auth/v1/admin/users`)) {
       // Only the service role may reach the admin API.
@@ -50,6 +54,7 @@ function world() {
         users.delete(id);
         members.delete(id);
         finance.delete(id);
+        groups.delete(id);
       }
       return reply(200, {});
     }
@@ -66,14 +71,27 @@ function world() {
     }
     if (name === 'svc_user_by_email') {
       const found = [...users].find(([, user]) => user.email === body.p_email);
-      return reply(200, found ? { user_id: found[0], superadmin: found[0] === SUPER, finance: finance.has(found[0]), franchise_id: members.get(found[0])?.franchise ?? null } : {});
+      return reply(200, found ? { user_id: found[0], superadmin: found[0] === SUPER, finance: finance.has(found[0]), group: groups.has(found[0]), franchise_id: members.get(found[0])?.franchise ?? null } : {});
     }
     if (name === 'svc_member_add') {
       if (refuseMembership) return reply(200, { error: 'not-found' });
       members.set(body.p_user, { franchise: body.p_franchise, temp: body.p_temp });
       return reply(200, { ok: true });
     }
-    if (name === 'svc_member_of') return reply(200, { franchise_id: members.get(body.p_user)?.franchise ?? null, superadmin: body.p_user === SUPER, finance: finance.has(body.p_user) });
+    if (name === 'svc_member_of') return reply(200, { franchise_id: members.get(body.p_user)?.franchise ?? null, superadmin: body.p_user === SUPER, finance: finance.has(body.p_user), group: groups.has(body.p_user) });
+    if (name === 'svc_group_add') {
+      if (refuseMembership) return reply(200, { error: 'taken' });
+      groups.set(body.p_user, body.p_temp);
+      return reply(200, { ok: true });
+    }
+    if (name === 'svc_group_flag') {
+      groups.set(body.p_user, body.p_temp);
+      return reply(200, undefined);
+    }
+    if (name === 'svc_group_remove') {
+      groups.delete(body.p_user);
+      return reply(200, undefined);
+    }
     if (name === 'svc_finance_add') {
       if (refuseMembership) return reply(200, { error: 'taken' });
       finance.set(body.p_user, body.p_temp);
@@ -97,7 +115,7 @@ function world() {
     }
     throw new Error(`tak dikenal: ${url}`);
   };
-  return { users, members, finance, franchises, calls, fetchFn, refuseMembership: () => (refuseMembership = true) };
+  return { users, members, finance, groups, franchises, calls, fetchFn, refuseMembership: () => (refuseMembership = true) };
 }
 
 describe('franchise admin accounts', () => {
@@ -243,6 +261,90 @@ describe('finance accounts', () => {
     expect(w.users.has(FINA)).toBe(false);
     expect(w.finance.has(FINA)).toBe(false);
     expect(w.users.has(ANI)).toBe(true);
+  });
+});
+
+describe('admin grup accounts', () => {
+  const add = { action: 'group-add', email: ' Gina@Contoh.id ', password: 'sementara-123' };
+
+  it('are created by the superadmin only, with a login of their own that must change its password', async () => {
+    const w = world();
+    expect((await handleAdmin(add, '', ENV, w.fetchFn)).status).toBe(401);
+    expect((await handleAdmin(add, 'jwt-ani', ENV, w.fetchFn)).body).toEqual({ error: 'forbidden' });
+    expect((await handleAdmin(add, 'jwt-fina', ENV, w.fetchFn)).body).toEqual({ error: 'forbidden' });
+    expect(w.users.size).toBe(3);
+
+    const reply = await handleAdmin(add, 'jwt-super', ENV, w.fetchFn);
+    expect(reply.body.ok).toBe(true);
+    const id = String(reply.body.user_id);
+    expect(w.users.get(id)).toEqual({ email: 'gina@contoh.id', password: 'sementara-123' });
+    expect(w.groups.get(id)).toBe(true);
+    expect(w.members.has(id)).toBe(false);
+    expect(w.finance.has(id)).toBe(false);
+
+    // An admin grup cannot make accounts, hand out franchises to admins, or delete a franchise.
+    const asGina = `jwt-id-${id}`;
+    expect((await handleAdmin({ ...add, email: 'lain@contoh.id' }, asGina, ENV, w.fetchFn)).body).toEqual({ error: 'forbidden' });
+    expect((await handleAdmin({ action: 'member-add', franchise_id: FRANCHISE_A, email: 'x@contoh.id', password: 'sementara-123' }, asGina, ENV, w.fetchFn)).body).toEqual({ error: 'forbidden' });
+    expect((await handleAdmin({ action: 'franchise-delete', franchise_id: FRANCHISE_A }, asGina, ENV, w.fetchFn)).body).toEqual({ error: 'forbidden' });
+    expect(w.franchises.has(FRANCHISE_A)).toBe(true);
+    expect(w.users.size).toBe(4);
+  });
+
+  it('cannot take the email of an account that already has a role, and no other role can take theirs', async () => {
+    const w = world();
+    for (const email of ['pemilik@contoh.id', 'ani@contoh.id', 'fina@contoh.id']) {
+      expect((await handleAdmin({ ...add, email }, 'jwt-super', ENV, w.fetchFn)).body.error).toBe('email-taken');
+    }
+    expect((await handleAdmin({ ...add, email: 'bukan-email' }, 'jwt-super', ENV, w.fetchFn)).body.error).toBe('email');
+    expect((await handleAdmin({ ...add, password: 'pendek' }, 'jwt-super', ENV, w.fetchFn)).body.error).toBe('password');
+    expect(w.users.size).toBe(3);
+
+    await handleAdmin(add, 'jwt-super', ENV, w.fetchFn);
+    const taken = { email: 'gina@contoh.id', password: 'sementara-123' };
+    expect((await handleAdmin({ action: 'finance-add', ...taken }, 'jwt-super', ENV, w.fetchFn)).body).toMatchObject({ error: 'email-taken', message: expect.stringContaining('admin grup') });
+    expect((await handleAdmin({ action: 'member-add', franchise_id: FRANCHISE_A, ...taken }, 'jwt-super', ENV, w.fetchFn)).body.error).toBe('email-taken');
+    expect((await handleAdmin({ action: 'group-add', ...taken }, 'jwt-super', ENV, w.fetchFn)).body.error).toBe('email-taken');
+    expect(w.users.size).toBe(4);
+
+    // Should giving the role fail after the login was made, the login is taken away again.
+    w.refuseMembership();
+    expect((await handleAdmin({ ...add, email: 'hadi@contoh.id' }, 'jwt-super', ENV, w.fetchFn)).body.error).toBe('email-taken');
+    expect(w.users.size).toBe(4);
+  });
+
+  it('can be given a new password or removed, and no other role is reachable that way', async () => {
+    const w = world();
+    const id = String((await handleAdmin(add, 'jwt-super', ENV, w.fetchFn)).body.user_id);
+    w.groups.set(id, false);
+
+    expect((await handleAdmin({ action: 'group-password', user_id: id, password: 'baru-456789' }, 'jwt-super', ENV, w.fetchFn)).body).toEqual({ ok: true });
+    expect(w.users.get(id)?.password).toBe('baru-456789');
+    expect(w.groups.get(id)).toBe(true);
+    expect((await handleAdmin({ action: 'group-password', user_id: id, password: 'pendek' }, 'jwt-super', ENV, w.fetchFn)).body.error).toBe('password');
+
+    // A superadmin, a franchise admin or finance staff is never re-keyed or removed as if they were an admin grup, nor the other way round.
+    for (const user_id of [SUPER, ANI, FINA]) {
+      expect((await handleAdmin({ action: 'group-password', user_id, password: 'baru-456789' }, 'jwt-super', ENV, w.fetchFn)).body).toEqual({ error: 'not-found' });
+      expect((await handleAdmin({ action: 'group-remove', user_id }, 'jwt-super', ENV, w.fetchFn)).body).toEqual({ error: 'not-found' });
+    }
+    for (const action of ['member-password', 'finance-password']) {
+      expect((await handleAdmin({ action, user_id: id, password: 'lain-456789' }, 'jwt-super', ENV, w.fetchFn)).body, action).toEqual({ error: 'not-found' });
+    }
+    for (const action of ['member-remove', 'finance-remove']) {
+      expect((await handleAdmin({ action, user_id: id }, 'jwt-super', ENV, w.fetchFn)).body, action).toEqual({ error: 'not-found' });
+    }
+    expect(w.users.get(SUPER)?.password).toBe('x');
+    expect(w.users.get(ANI)?.password).toBe('x');
+    expect(w.users.get(FINA)?.password).toBe('x');
+    expect(w.users.get(id)?.password).toBe('baru-456789');
+    // Only the superadmin removes one.
+    expect((await handleAdmin({ action: 'group-remove', user_id: id }, 'jwt-ani', ENV, w.fetchFn)).body).toEqual({ error: 'forbidden' });
+
+    expect((await handleAdmin({ action: 'group-remove', user_id: id }, 'jwt-super', ENV, w.fetchFn)).body).toEqual({ ok: true, login_deleted: true });
+    expect(w.users.has(id)).toBe(false);
+    expect(w.groups.has(id)).toBe(false);
+    expect(w.finance.has(FINA)).toBe(true);
   });
 });
 

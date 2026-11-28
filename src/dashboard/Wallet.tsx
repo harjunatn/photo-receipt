@@ -79,8 +79,16 @@ export function Wallet({ api }: PageProps) {
           </div>
 
           <CardFlow minWidth={340}>
-            <RequestPanel api={api} summary={data} onDone={reload} />
-            <BankPanel api={api} bank={data.bank} onDone={summary.reload} />
+            {api.readOnly
+              ? [
+                  // An admin grup sees where the money goes, and leaves asking for it to the franchise.
+                  <section class="panel" key="bank">
+                    <h2>Rekening tujuan</h2>
+                    <p class="hint">{data.bank ? bankLine(data.bank) : 'Belum diisi oleh franchise ini.'}</p>
+                    <p class="hint">Mengajukan pencairan dan mengganti rekening hanya bisa dilakukan admin franchise ini.</p>
+                  </section>,
+                ]
+              : [<RequestPanel key="request" api={api} summary={data} onDone={reload} />, <BankPanel key="bank" api={api} bank={data.bank} onDone={summary.reload} />]}
             <section class="panel">
               <h2>Potongan per transaksi</h2>
               <dl class="facts">

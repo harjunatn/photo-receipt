@@ -101,19 +101,49 @@ export function OutletSettings({ api, refresh }: PageProps) {
     setBusy(false);
   };
 
+  // The signed-in account's own password. An admin grup gets this panel on its own, below the settings it cannot change.
+  const accountPanel = (
+    <section class="panel">
+      <h2>{api.readOnly ? 'Akun kamu' : 'Akun pemilik'}</h2>
+      <p class="hint">
+        Masuk sebagai <b>{api.email}</b>.
+      </p>
+      <label class="field">
+        <span>Password baru (minimal 8 karakter)</span>
+        <input type="password" autocomplete="new-password" value={password} onInput={(event) => setPassword(event.currentTarget.value)} />
+      </label>
+      <div class="row">
+        <button class="btn small" disabled={busy || password.length < 8 || api.demo} onClick={() => void changePassword()}>
+          Ganti password
+        </button>
+      </div>
+    </section>
+  );
+
   return (
     <>
-      <PageHead title="Pengaturan" lead={`Berlaku untuk semua tablet ${api.franchise.name}. Teks struk, printer, kamera, waktu sesi dan PIN petugas diatur di tiap tablet.`}>
-        {dirty && (
+      <PageHead
+        title="Pengaturan"
+        lead={
+          api.readOnly
+            ? `Pengaturan ${api.franchise.name} yang berlaku di semua tabletnya. Hanya bisa dilihat; yang mengubahnya admin franchise ini atau pemilik platform.`
+            : `Berlaku untuk semua tablet ${api.franchise.name}. Teks struk, printer, kamera, waktu sesi dan PIN petugas diatur di tiap tablet.`
+        }
+      >
+        {dirty && !api.readOnly && (
           <button class="btn small" disabled={busy} onClick={discard}>
             Batalkan perubahan
           </button>
         )}
-        <button class="btn small primary" disabled={busy || !dirty || needsAgreement} onClick={() => void save()}>
-          {busy ? 'Menyimpan…' : dirty ? 'Simpan' : 'Tersimpan'}
-        </button>
+        {!api.readOnly && (
+          <button class="btn small primary" disabled={busy || !dirty || needsAgreement} onClick={() => void save()}>
+            {busy ? 'Menyimpan…' : dirty ? 'Simpan' : 'Tersimpan'}
+          </button>
+        )}
       </PageHead>
 
+      {/* For an admin grup every field and button of the settings is switched off at once. */}
+      <fieldset class="bare" disabled={api.readOnly}>
       <CardFlow minWidth={420}>
         <section class="panel">
           <h2>Outlet</h2>
@@ -153,7 +183,13 @@ export function OutletSettings({ api, refresh }: PageProps) {
               {mode === 'own' && (
                 <>
                   <p class="hint">
-                    Membutuhkan internet di tablet. Kunci akun DOKU-mu diisi di bagian <b>Akun DOKU franchise ini</b> di bawah.
+                    {api.readOnly
+                      ? 'Membutuhkan internet di tablet. Kunci akun DOKU franchise ini hanya terlihat oleh adminnya dan pemilik platform.'
+                      : (
+                        <>
+                          Membutuhkan internet di tablet. Kunci akun DOKU-mu diisi di bagian <b>Akun DOKU franchise ini</b> di bawah.
+                        </>
+                      )}
                   </p>
                   {walletSaved && (
                     <p class="banner">
@@ -242,23 +278,9 @@ export function OutletSettings({ api, refresh }: PageProps) {
           )}
         </section>
 
-        <section class="panel">
-          <h2>Akun pemilik</h2>
-          <p class="hint">
-            Masuk sebagai <b>{api.email}</b>.
-          </p>
-          <label class="field">
-            <span>Password baru (minimal 8 karakter)</span>
-            <input type="password" autocomplete="new-password" value={password} onInput={(event) => setPassword(event.currentTarget.value)} />
-          </label>
-          <div class="row">
-            <button class="btn small" disabled={busy || password.length < 8 || api.demo} onClick={() => void changePassword()}>
-              Ganti password
-            </button>
-          </div>
-        </section>
+        {!api.readOnly && accountPanel}
 
-        {draft.payment.qris && mode === 'own' && <DokuSetup api={api} />}
+        {draft.payment.qris && mode === 'own' && !api.readOnly && <DokuSetup api={api} />}
 
         <section class="panel span">
           <div class="row">
@@ -312,6 +334,8 @@ export function OutletSettings({ api, refresh }: PageProps) {
           </div>
         </section>
       </CardFlow>
+      </fieldset>
+      {api.readOnly && accountPanel}
     </>
   );
 }

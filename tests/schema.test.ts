@@ -36,6 +36,7 @@ const ANI = '00000000-0000-0000-0000-00000000000b';
 const BUDI = '00000000-0000-0000-0000-00000000000c';
 const STRANGER = '00000000-0000-0000-0000-00000000000d';
 const FINA = '00000000-0000-0000-0000-00000000000f';
+const GINA = '00000000-0000-0000-0000-0000000000a1';
 
 let db: PGlite;
 let franchiseA = '';
@@ -145,7 +146,7 @@ describe('schema', () => {
     await fresh.exec(SCHEMA);
     const tables = await fresh.query<{ tablename: string }>(`select tablename from pg_tables where schemaname = 'public' order by 1`);
     expect(tables.rows.map((row) => row.tablename)).toEqual([
-      'ai_edits', 'devices', 'finance_users', 'frames', 'franchise_secrets', 'franchises', 'members', 'payments', 'payouts', 'platform', 'shares', 'superadmins', 'transactions', 'vouchers', 'wallet_banks',
+      'ai_edits', 'devices', 'finance_users', 'frames', 'franchise_secrets', 'franchises', 'group_admins', 'group_franchises', 'members', 'payments', 'payouts', 'platform', 'shares', 'superadmins', 'transactions', 'vouchers', 'wallet_banks',
     ]);
     const left = await fresh.query(`select proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and proname in ('is_owner', 'claim_owner')`);
     expect(left.rows).toHaveLength(0);
@@ -339,6 +340,42 @@ describe('tablets', () => {
     const after = await one(`select device_sync($1, '{}'::jsonb, $2) r`, [tokenA, first.outlet_version]);
     expect(after.platform.social).toBe('@jepretin');
     expect((await one(`select device_sync($1) r`, [tokenB])).outlet.brand.title).toBe('Budi Booth');
+  });
+
+  it('print the platform\'s line at the bottom of the receipt unless the platform owner switched it off for their franchise', async () => {
+    await db.exec(`update platform set config = config || '{"receiptLine":"@jepretin"}'`);
+    // On for every franchise to begin with.
+    expect(await rows('select receipt_line from franchises')).toEqual([{ receipt_line: true }, { receipt_line: true }]);
+    const before = await one(`select device_sync($1) r`, [tokenA]);
+    expect(before.platform.receiptLine).toBe('@jepretin');
+
+    // A franchise admin cannot take it off; the platform owner can, for one franchise.
+    await asUser(ANI, async () => {
+      expect(await one('select admin_franchise_receipt_line($1, false) r', [franchiseA])).toEqual({ error: 'forbidden' });
+      await expect(db.query('update franchises set receipt_line = false')).rejects.toThrow(/permission denied/);
+    });
+    await asUser(OWNER, async () => {
+      expect((await one('select admin_franchise_receipt_line($1, null) r', [franchiseA])).error).toBe('bad-request');
+      expect((await one(`select admin_franchise_receipt_line('00000000-0000-0000-0000-0000000000ff', false) r`)).error).toBe('not-found');
+      expect((await one('select admin_franchise_receipt_line($1, false) r', [franchiseA])).ok).toBe(true);
+      const list = (await one('select admin_franchises() r')).franchises;
+      expect(list.find((row: Row) => row.id === franchiseA).receipt_line).toBe(false);
+      expect(list.find((row: Row) => row.id === franchiseB).receipt_line).toBe(true);
+    });
+
+    // Its tablets hear of it at their next sync and get an empty line; the rest of the platform's settings stay.
+    const off = await one(`select device_sync($1, '{}'::jsonb, $2) r`, [tokenA, before.outlet_version]);
+    expect(off.outlet_version).not.toBe(before.outlet_version);
+    expect(off.platform).toMatchObject({ name: 'jepretin', receiptLine: '' });
+    // The other franchise still prints it.
+    expect((await one(`select device_sync($1) r`, [tokenB])).platform.receiptLine).toBe('@jepretin');
+    // Anyone asking for the platform's public lines still gets the line itself.
+    await asRole('anon', async () => expect((await one('select platform_public() r')).receiptLine).toBe('@jepretin'));
+
+    await asUser(OWNER, async () => expect((await one('select admin_franchise_receipt_line($1, true) r', [franchiseA])).ok).toBe(true));
+    const on = await one(`select device_sync($1, '{}'::jsonb, $2) r`, [tokenA, off.outlet_version]);
+    expect(on.platform.receiptLine).toBe('@jepretin');
+    await asRole('anon', () => expect(db.query(`select admin_franchise_receipt_line('${franchiseA}', false)`)).rejects.toThrow(/permission denied/));
   });
 
   it('count a paid extra copy as money and paper, not as another session', async () => {
@@ -711,7 +748,7 @@ describe('tablets', () => {
       expect((await one('select svc_finance_add($1, true) r', [FINA])).ok).toBe(true);
       expect((await one('select svc_member_add($1, $2, false) r', [FINA, franchiseA])).error).toBe('taken');
       expect(await one('select svc_user_by_email($1) r', ['fina@contoh.id'])).toMatchObject({ user_id: FINA, finance: true, superadmin: false, franchise_id: null });
-      expect(await one('select svc_member_of($1) r', [FINA])).toEqual({ franchise_id: null, superadmin: false, finance: true });
+      expect(await one('select svc_member_of($1) r', [FINA])).toEqual({ franchise_id: null, superadmin: false, finance: true, group: false });
       expect((await one('select svc_member_of($1) r', [ANI])).finance).toBe(false);
       expect(await one('select svc_is_superadmin($1) r', [FINA])).toBe(false);
       expect(await one('select svc_can_access($1, $2) r', [FINA, franchiseA])).toBe(false);
@@ -795,6 +832,136 @@ describe('tablets', () => {
     await db.query('delete from payments where franchise_id = $1', [franchiseA]);
     await db.query('update franchises set wallet_enabled = false, wallet_agreed_at = null, wallet_agreed_by = null where id = $1', [franchiseA]);
     await db.query('delete from auth.users where id = $1', [FINA]);
+  });
+
+  it('let an admin grup watch the franchises picked for it, change nothing there, and see nothing of the others', async () => {
+    await db.query(`insert into auth.users (id, email) values ($1, 'gina@contoh.id')`, [GINA]);
+    // One account, one role: not a superadmin, a franchise admin or finance staff as well, nor the other way round.
+    await asRole('service_role', async () => {
+      expect((await one('select svc_group_add($1, true) r', [OWNER])).error).toBe('taken');
+      expect((await one('select svc_group_add($1, true) r', [ANI])).error).toBe('taken');
+      expect((await one('select svc_group_add($1, true) r', [GINA])).ok).toBe(true);
+      expect((await one('select svc_member_add($1, $2, false) r', [GINA, franchiseA])).error).toBe('taken');
+      expect((await one('select svc_finance_add($1, false) r', [GINA])).error).toBe('taken');
+      expect(await one('select svc_user_by_email($1) r', ['gina@contoh.id'])).toMatchObject({ user_id: GINA, group: true, finance: false, superadmin: false, franchise_id: null });
+      expect(await one('select svc_member_of($1) r', [GINA])).toEqual({ franchise_id: null, superadmin: false, finance: false, group: true });
+      expect((await one('select svc_member_of($1) r', [ANI])).group).toBe(false);
+      // The functions that change a franchise's payment keys go by this check, and it does not know her.
+      expect(await one('select svc_can_access($1, $2) r', [GINA, franchiseA])).toBe(false);
+    });
+
+    // Nothing was picked for her yet: she is signed in, and empty-handed. She cannot pick for herself.
+    await asUser(GINA, async () => {
+      expect(await one('select whoami() r')).toMatchObject({ superadmin: false, finance: false, group: true, must_change_password: true, franchise: null });
+      await db.exec('select password_changed()');
+      expect((await one('select whoami() r')).must_change_password).toBe(false);
+      expect((await one('select group_overview() r')).franchises).toEqual([]);
+      expect(await rows('select id from franchises')).toHaveLength(0);
+      expect(await one('select franchise_status($1) r', [franchiseA])).toEqual({ error: 'forbidden' });
+      expect(await one('select admin_group_set($1, $2) r', [GINA, [franchiseA, franchiseB]])).toEqual({ error: 'forbidden' });
+      await expect(db.query('insert into group_franchises (user_id, franchise_id) values ($1, $2)', [GINA, franchiseA])).rejects.toThrow(/permission denied/);
+    });
+    await asUser(ANI, async () => {
+      expect(await one('select admin_groups() r')).toEqual({ error: 'forbidden' });
+      expect(await one('select admin_group_set($1, $2) r', [GINA, [franchiseA]])).toEqual({ error: 'forbidden' });
+      expect(await one('select group_overview() r')).toEqual({ error: 'forbidden' });
+    });
+
+    // The platform owner picks Ani's franchise for her. A franchise that does not exist is left out.
+    await asUser(OWNER, async () => {
+      expect((await one('select admin_group_set($1, $2) r', [STRANGER, [franchiseA]])).error).toBe('not-found');
+      expect(await one('select admin_group_set($1, $2) r', [GINA, [franchiseA, '00000000-0000-0000-0000-0000000000ff']])).toEqual({ ok: true, count: 1 });
+      expect((await one('select admin_groups() r')).users).toMatchObject([{ user_id: GINA, email: 'gina@contoh.id', must_change_password: false, franchises: [franchiseA] }]);
+    });
+    const paid = await asRole('service_role', () => one(`select payment_begin($1, 'satu') r`, [tokenA]));
+    await asRole('service_role', () => db.query(`select payment_settle($1, 'paid', '{}'::jsonb)`, [paid.id]));
+    const vouchersBefore = (await rows('select count(*)::int as n from vouchers where franchise_id = $1', [franchiseA]))[0].n;
+    expect(vouchersBefore).toBeGreaterThan(0);
+
+    await asUser(GINA, async () => {
+      // What she watches: that franchise with its settings, sessions, payments, vouchers and wallet.
+      const overview = (await one('select group_overview() r')).franchises;
+      expect(overview).toMatchObject([{ id: franchiseA, name: 'Booth Ani', state: 'active', devices: 1 }]);
+      // The platform owner's own note about a franchise is not hers to read.
+      expect(overview[0]).not.toHaveProperty('note');
+      await expect(db.query('select note from franchises')).rejects.toThrow(/permission denied/);
+      expect(await rows('select id, name from franchises')).toEqual([{ id: franchiseA, name: 'Booth Ani' }]);
+      expect((await rows('select config from franchises'))[0].config.brand.title).toBe('Ani Snap');
+      expect((await one('select franchise_status($1) r', [franchiseA])).name).toBe('Booth Ani');
+      expect(await one('select wallet_summary($1) r', [franchiseA])).toMatchObject({ enabled: false, available: 0 });
+      expect(await rows('select distinct franchise_id from payments')).toEqual([{ franchise_id: franchiseA }]);
+      expect(await rows('select distinct franchise_id from vouchers')).toEqual([{ franchise_id: franchiseA }]);
+      const counts = await one('select voucher_counts($1) r', [franchiseA]);
+      expect(counts.active + counts.used + counts.expired).toBe(vouchersBefore);
+      await db.query(`select * from stats_daily(now() - interval '1 day', now() + interval '1 day', 'Asia/Jakarta', $1)`, [franchiseA]);
+
+      // Tablets only through the watching function, without what pairs a tablet or what a tablet keeps.
+      expect(await rows('select 1 from devices')).toHaveLength(0);
+      const devices = (await one('select view_devices($1) r', [franchiseA])).devices;
+      expect(devices).toMatchObject([{ name: 'Tablet Ani', active: true }]);
+      for (const secret of ['code', 'pin', 'pin_fails', 'token_hash', 'settings']) expect(devices[0], secret).not.toHaveProperty(secret);
+
+      // The other franchise stays closed.
+      for (const call of [`franchise_status('${franchiseB}')`, `view_devices('${franchiseB}')`, `wallet_summary('${franchiseB}')`]) {
+        expect(await one(`select ${call} r`), call).toEqual({ error: 'forbidden' });
+      }
+      expect(await rows('select 1 from vouchers where franchise_id = $1', [franchiseB])).toHaveLength(0);
+      expect(await rows('select 1 from franchises where id = $1', [franchiseB])).toHaveLength(0);
+
+      // Watching is all she does: every way of changing something refuses, or finds nothing to change.
+      for (const call of [
+        `save_outlet('${franchiseA}', '{}')`, `wallet_choose('${franchiseA}', true)`, `wallet_save_bank('${franchiseA}', 'BCA', '9999999999', 'Gina')`,
+        `wallet_request('${franchiseA}', 1000)`, 'admin_franchises()', `admin_members('${franchiseA}')`, 'admin_payouts()', 'admin_finance()', 'admin_groups()',
+        `admin_franchise_wallet_allow('${franchiseA}', false)`, `admin_franchise_ai('${franchiseA}', true, 10)`,
+        `admin_save_franchise('${franchiseA}', 'Punyaku', true, null, null)`, 'ai_usage()',
+      ]) {
+        expect(await one(`select ${call} r`), call).toEqual({ error: 'forbidden' });
+      }
+      await expect(db.query(`insert into vouchers (franchise_id, code) values ($1, 'FOTO-GINA1')`, [franchiseA])).rejects.toThrow(/row-level security/);
+      await expect(db.query(`insert into devices (franchise_id, name) values ($1, 'Tablet Gina')`, [franchiseA])).rejects.toThrow(/row-level security/);
+      await expect(db.query(`insert into frames (franchise_id, name, layout, image, thumb) values ($1, 'x', '{}', 'x', 'x')`, [franchiseA])).rejects.toThrow(/row-level security|violates/);
+      expect((await db.query('delete from vouchers')).affectedRows).toBe(0);
+      expect((await db.query(`update devices set name = 'punyaku'`)).affectedRows).toBe(0);
+      expect((await db.query(`update platform set config = '{"name":"punyaku"}'`)).affectedRows).toBe(0);
+      await expect(db.query(`update franchises set name = 'punyaku'`)).rejects.toThrow(/permission denied/);
+      for (const table of ['group_admins', 'group_franchises', 'superadmins', 'finance_users', 'franchise_secrets']) {
+        await expect(db.query(`select * from ${table}`), table).rejects.toThrow(/permission denied/);
+      }
+      await expect(db.query(`select svc_group_add($1, false)`, [STRANGER])).rejects.toThrow(/permission denied/);
+    });
+    expect((await rows('select count(*)::int as n from vouchers where franchise_id = $1', [franchiseA]))[0].n).toBe(vouchersBefore);
+    expect((await rows('select name from devices where franchise_id = $1', [franchiseA]))[0].name).toBe('Tablet Ani');
+
+    // The franchise's own admin is none the wiser, and sees no more than before.
+    await asUser(BUDI, async () => expect(await rows('select name from franchises')).toEqual([{ name: 'Booth Budi' }]));
+
+    // The platform owner changes the pick: Budi's franchise instead of Ani's.
+    await asUser(OWNER, async () => expect(await one('select admin_group_set($1, $2) r', [GINA, [franchiseB]])).toEqual({ ok: true, count: 1 }));
+    await asUser(GINA, async () => {
+      expect(await one('select franchise_status($1) r', [franchiseA])).toEqual({ error: 'forbidden' });
+      expect((await one('select franchise_status($1) r', [franchiseB])).name).toBe('Booth Budi');
+      expect(await rows('select name from franchises')).toEqual([{ name: 'Booth Budi' }]);
+      // The payment made at Ani's booth a moment ago is out of her sight again.
+      expect(await rows('select 1 from payments where franchise_id = $1', [franchiseA])).toHaveLength(0);
+    });
+    await asRole('anon', async () => {
+      for (const call of ['my_group()', `can_view('${franchiseA}')`, 'group_overview()', `view_devices('${franchiseA}')`, 'admin_groups()']) {
+        await expect(db.query(`select ${call}`), call).rejects.toThrow(/permission denied/);
+      }
+    });
+
+    // Taken off the job: the same login gets nothing any more, and nothing of hers is left behind.
+    await asRole('service_role', () => db.query('select svc_group_remove($1)', [GINA]));
+    expect(await rows('select 1 from group_franchises')).toHaveLength(0);
+    await asUser(GINA, async () => {
+      expect(await one('select whoami() r')).toMatchObject({ superadmin: false, group: false, franchise: null });
+      expect(await rows('select 1 from franchises')).toHaveLength(0);
+      expect(await one('select group_overview() r')).toEqual({ error: 'forbidden' });
+      expect(await one('select view_devices($1) r', [franchiseB])).toEqual({ error: 'forbidden' });
+    });
+
+    await db.query('delete from payments where franchise_id = $1', [franchiseA]);
+    await db.query('delete from auth.users where id = $1', [GINA]);
   });
 
   it('never lets the platform fee take more than what is left after DOKU\'s', async () => {

@@ -40,27 +40,36 @@ export function Devices({ api }: PageProps) {
 
   return (
     <>
-      <PageHead title="Booth Saya" lead="Satu perangkat untuk satu tablet booth. Tablet dipasangkan dari menu ⚙ → Sambungan di tablet itu.">
+      <PageHead
+        title="Booth Saya"
+        lead={
+          api.readOnly
+            ? 'Tablet booth franchise ini dan keadaannya. Kode pemasangan dan PIN-nya hanya terlihat oleh admin franchise dan pemilik platform.'
+            : 'Satu perangkat untuk satu tablet booth. Tablet dipasangkan dari menu ⚙ → Sambungan di tablet itu.'
+        }
+      >
         <button class="btn small" onClick={load.reload}>
           {load.loading ? 'Memuat…' : 'Muat ulang'}
         </button>
       </PageHead>
 
-      <form class="panel" onSubmit={add}>
-        <h2>Tambah perangkat</h2>
-        <div class="row">
-          <label class="field grow">
-            <span>Nama (misalnya lokasi booth)</span>
-            <input type="text" maxLength={60} value={name} placeholder="Booth Kafe Senja" onInput={(event) => setName(event.currentTarget.value)} />
-          </label>
-          <button class="btn small primary" disabled={busy || !name.trim()} style={{ alignSelf: 'flex-end' }}>
-            + Tambah
-          </button>
-        </div>
-      </form>
+      {!api.readOnly && (
+        <form class="panel" onSubmit={add}>
+          <h2>Tambah perangkat</h2>
+          <div class="row">
+            <label class="field grow">
+              <span>Nama (misalnya lokasi booth)</span>
+              <input type="text" maxLength={60} value={name} placeholder="Booth Kafe Senja" onInput={(event) => setName(event.currentTarget.value)} />
+            </label>
+            <button class="btn small primary" disabled={busy || !name.trim()} style={{ alignSelf: 'flex-end' }}>
+              + Tambah
+            </button>
+          </div>
+        </form>
+      )}
 
       <LoadState load={load} />
-      {load.data?.length === 0 && <p class="hint">Belum ada perangkat. Tambahkan satu untuk setiap tablet booth.</p>}
+      {load.data?.length === 0 && <p class="hint">{api.readOnly ? 'Belum ada perangkat.' : 'Belum ada perangkat. Tambahkan satu untuk setiap tablet booth.'}</p>}
 
       <div class="admin-grid">
         {load.data?.map((device) => (
@@ -69,6 +78,7 @@ export function Devices({ api }: PageProps) {
             device={device}
             now={now}
             busy={busy}
+            readOnly={api.readOnly}
             onPatch={(patch, done) => void run(() => api.updateDevice(device.id, patch), done)}
             onDelete={() => void run(() => api.deleteDevice(device.id), 'Perangkat dihapus.')}
           />
@@ -82,11 +92,13 @@ interface CardProps {
   device: Device;
   now: number;
   busy: boolean;
+  /** For an admin grup: how the tablet is doing, without what pairs it and without the buttons that change it. */
+  readOnly: boolean;
   onPatch: (patch: DevicePatch, done: string) => void;
   onDelete: () => void;
 }
 
-function DeviceCard({ device, now, busy, onPatch, onDelete }: CardProps) {
+function DeviceCard({ device, now, busy, readOnly, onPatch, onDelete }: CardProps) {
   const [renaming, setRenaming] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<'delete' | 'unpair' | null>(null);
   const state = deviceState(device, now);
@@ -106,24 +118,28 @@ function DeviceCard({ device, now, busy, onPatch, onDelete }: CardProps) {
       </div>
 
       <dl class="facts">
-        <div>
-          <dt>Kode perangkat</dt>
-          <dd class="mono">
-            <span class="code-cell">
-              {device.code}
-              <CopyButton text={device.code} label="Salin kode perangkat" />
-            </span>
-          </dd>
-        </div>
-        <div>
-          <dt>PIN</dt>
-          <dd class="mono">
-            <span class="code-cell">
-              {device.pin}
-              <CopyButton text={device.pin} label="Salin PIN" />
-            </span>
-          </dd>
-        </div>
+        {!readOnly && (
+          <>
+            <div>
+              <dt>Kode perangkat</dt>
+              <dd class="mono">
+                <span class="code-cell">
+                  {device.code}
+                  <CopyButton text={device.code} label="Salin kode perangkat" />
+                </span>
+              </dd>
+            </div>
+            <div>
+              <dt>PIN</dt>
+              <dd class="mono">
+                <span class="code-cell">
+                  {device.pin}
+                  <CopyButton text={device.pin} label="Salin PIN" />
+                </span>
+              </dd>
+            </div>
+          </>
+        )}
         <div>
           <dt>Terakhir aktif</dt>
           <dd>{ago(device.last_seen_at, now)}</dd>
@@ -142,7 +158,7 @@ function DeviceCard({ device, now, busy, onPatch, onDelete }: CardProps) {
       {queued > 0 && <p class="hint">{queued} transaksi masih menunggu dikirim dari tablet ini.</p>}
       {device.pin_fails >= 10 && <p class="banner err">Sepuluh kali PIN salah. Buat PIN baru untuk membuka kembali kode ini.</p>}
 
-      {renaming !== null ? (
+      {readOnly ? null : renaming !== null ? (
         <div class="row">
           <button
             class="btn small primary"

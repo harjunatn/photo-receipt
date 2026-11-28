@@ -79,6 +79,18 @@ describe('applyRemote', () => {
   });
 });
 
+describe('the platform line at the bottom of a receipt', () => {
+  it('is the platform\'s, and is left off when the server sends it empty for this tablet\'s franchise', () => {
+    const shown = applyRemote(DEFAULT_SETTINGS, {}, null, { name: 'jepretin', watermark: 'didukung oleh jepretin', receiptLine: '@jepretin' });
+    expect(shown.platform.receiptLine).toBe('@jepretin');
+    // Switched off for the franchise: the line is empty, the rest of the platform's marks stay.
+    const hidden = applyRemote(shown, {}, null, { name: 'jepretin', watermark: 'didukung oleh jepretin', receiptLine: '' });
+    expect(hidden.platform).toMatchObject({ name: 'jepretin', watermark: 'didukung oleh jepretin', receiptLine: '' });
+    // A server that says nothing about the line leaves the built-in one, as before.
+    expect(applyRemote(DEFAULT_SETTINGS, {}, null, { name: 'jepretin' }).platform.receiptLine).toBe(DEFAULT_SETTINGS.platform.receiptLine);
+  });
+});
+
 describe('the name a booth shows', () => {
   const settings = (title: string) => ({ brand: { ...DEFAULT_SETTINGS.brand, title }, platform: { ...DEFAULT_SETTINGS.platform, name: 'jepretin' } });
 

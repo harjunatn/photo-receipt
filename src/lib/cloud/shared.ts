@@ -313,6 +313,17 @@ export function handoverText(account: { email: string; password: string }, links
   ].join('\n');
 }
 
+/** The same for an admin grup, who signs in at the dashboard to watch the franchises picked for them. */
+export function groupHandoverText(account: { email: string; password: string }, links: { dashboard: string }): string {
+  return [
+    `Dashboard: ${links.dashboard}`,
+    `Email: ${account.email}`,
+    `Password sementara: ${account.password}`,
+    '',
+    'Saat pertama masuk, kamu diminta membuat password sendiri. Akun ini untuk memantau franchise yang dipilihkan untukmu: semuanya bisa dilihat, tidak ada yang bisa diubah.',
+  ].join('\n');
+}
+
 /** The same for finance staff, who only ever open the payouts page. */
 export function financeHandoverText(account: { email: string; password: string }, links: { finance: string }): string {
   return [

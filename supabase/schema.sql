@@ -75,6 +75,10 @@ alter table public.franchises add column if not exists ai_enabled boolean not nu
 -- (wallet_choose) dan menyetujui biayanya saat itu; superadmin bisa menghentikannya untuk satu franchise
 -- (wallet_blocked), dan franchise yang dihentikan tidak pernah wallet_enabled.
 alter table public.franchises add column if not exists wallet_enabled boolean not null default false;
+-- Baris merek platform di bagian paling bawah struk (misalnya "@jepretin"). Menyala untuk semua franchise;
+-- superadmin bisa mematikannya untuk franchise yang memakai mereknya sendiri. Tabletnya lalu menerima baris
+-- kosong, sehingga struk, video slideshow, dan versi korannya tercetak tanpa baris itu.
+alter table public.franchises add column if not exists receipt_line boolean not null default true;
 alter table public.franchises add column if not exists wallet_blocked boolean not null default false;
 alter table public.franchises add column if not exists wallet_agreed_at timestamptz;
 alter table public.franchises add column if not exists wallet_agreed_by uuid;
@@ -122,6 +126,24 @@ create table if not exists public.finance_users (
   must_change_password boolean not null default false,
   created_at timestamptz not null default now()
 );
+
+-- Admin grup: akun yang memantau beberapa franchise pilihan superadmin, misalnya pengawas satu wilayah. Ia
+-- melihat dashboard franchise-franchise itu dan tidak lebih: tidak mengubah apa pun (semua perubahan tetap
+-- lewat can_access), tidak melihat franchise lain, dan tidak punya menu superadmin. Dibuat oleh superadmin.
+create table if not exists public.group_admins (
+  user_id uuid primary key references auth.users (id) on delete cascade,
+  -- Password masih buatan superadmin: dashboard meminta menggantinya saat pertama masuk.
+  must_change_password boolean not null default false,
+  created_at timestamptz not null default now()
+);
+
+-- Franchise mana saja yang dipantau tiap admin grup.
+create table if not exists public.group_franchises (
+  user_id uuid not null references public.group_admins (user_id) on delete cascade,
+  franchise_id uuid not null references public.franchises (id) on delete cascade,
+  primary key (user_id, franchise_id)
+);
+create index if not exists group_franchises_franchise on public.group_franchises (franchise_id);
 
 -- Kunci pembayaran (DOKU) tiap franchise. Hanya Edge Functions yang membaca dan menulisnya.
 create table if not exists public.franchise_secrets (
@@ -418,6 +440,26 @@ as $$
   );
 $$;
 
+-- Franchise yang dipantau akun yang sedang masuk sebagai admin grup; kosong untuk akun lain.
+create or replace function public.my_group()
+returns uuid[]
+language sql stable security definer set search_path = public
+as $$
+  select coalesce(array_agg(franchise_id), '{}'::uuid[]) from group_franchises where user_id = auth.uid();
+$$;
+
+-- Boleh MELIHAT franchise ini: siapa pun yang boleh mengubahnya (can_access), dan admin grup yang
+-- memantaunya. Hanya dipakai untuk membaca; apa pun yang mengubah tetap memeriksa can_access.
+create or replace function public.can_view(p_franchise uuid)
+returns boolean
+language sql stable security definer set search_path = public
+as $$
+  select p_franchise is not null and (
+    can_access(p_franchise)
+    or exists (select 1 from group_franchises where user_id = auth.uid() and franchise_id = p_franchise)
+  );
+$$;
+
 -- Berapa hari booth masih jalan setelah langganan lewat.
 create or replace function public.grace_days()
 returns int
@@ -477,8 +519,10 @@ begin
     'user_id', uid,
     'superadmin', exists (select 1 from superadmins where user_id = uid),
     'finance', exists (select 1 from finance_users where user_id = uid),
+    'group', exists (select 1 from group_admins where user_id = uid),
     'must_change_password', coalesce(m.must_change_password, false)
-                            or coalesce((select must_change_password from finance_users where user_id = uid), false),
+                            or coalesce((select must_change_password from finance_users where user_id = uid), false)
+                            or coalesce((select must_change_password from group_admins where user_id = uid), false),
     'franchise', case when f.id is null then null else jsonb_build_object('id', f.id, 'name', f.name) end
   );
 end;
@@ -491,6 +535,7 @@ language sql security definer set search_path = public
 as $$
   update members set must_change_password = false where user_id = auth.uid();
   update finance_users set must_change_password = false where user_id = auth.uid();
+  update group_admins set must_change_password = false where user_id = auth.uid();
 $$;
 
 -- ---------------------------------------------------------------- hak akses
@@ -510,10 +555,12 @@ alter table public.ai_edits enable row level security;
 alter table public.wallet_banks enable row level security;
 alter table public.payouts enable row level security;
 alter table public.frames enable row level security;
+alter table public.group_admins enable row level security;
+alter table public.group_franchises enable row level security;
 
 revoke all on public.platform, public.superadmins, public.franchises, public.members, public.finance_users, public.franchise_secrets,
               public.devices, public.transactions, public.vouchers, public.payments, public.shares, public.frames,
-              public.ai_edits, public.wallet_banks, public.payouts
+              public.ai_edits, public.wallet_banks, public.payouts, public.group_admins, public.group_franchises
   from anon, authenticated;
 
 -- Platform: semua akun membaca; hanya superadmin mengubah.
@@ -524,11 +571,11 @@ create policy platform_write on public.platform for update to authenticated
   using ((select public.is_superadmin())) with check ((select public.is_superadmin()));
 grant select (id, config, updated_at), update (config) on public.platform to authenticated;
 
--- Franchise: admin membaca miliknya sendiri (tanpa catatan superadmin). Perubahan lewat fungsi
--- save_outlet (pengaturan) dan admin_* (nama, langganan), bukan langsung ke tabel.
+-- Franchise: admin membaca miliknya sendiri (tanpa catatan superadmin), admin grup yang dipantaunya.
+-- Perubahan lewat fungsi save_outlet (pengaturan) dan admin_* (nama, langganan), bukan langsung ke tabel.
 drop policy if exists franchise_read on public.franchises;
 create policy franchise_read on public.franchises for select to authenticated
-  using ((select public.is_superadmin()) or id = (select public.my_franchise()));
+  using ((select public.is_superadmin()) or id = (select public.my_franchise()) or id = any ((select public.my_group())::uuid[]));
 grant select (id, name, config, config_at, active, paid_until, created_at) on public.franchises to authenticated;
 
 -- Keanggotaan: tiap akun melihat barisnya sendiri. Ditulis hanya lewat Edge Function admin.
@@ -537,7 +584,13 @@ create policy member_read on public.members for select to authenticated
   using ((select public.is_superadmin()) or user_id = auth.uid());
 grant select on public.members to authenticated;
 
--- superadmins, finance_users dan franchise_secrets: tanpa policy, jadi hanya lewat fungsi.
+-- superadmins, finance_users, group_admins, group_franchises dan franchise_secrets: tanpa policy, jadi
+-- hanya lewat fungsi.
+--
+-- Admin grup hanya membaca. Di tabel yang juga ditulis dari dashboard (voucher, frame) ia mendapat aturan
+-- baca tersendiri (group_read), sehingga aturan tulisnya tetap hanya untuk superadmin dan admin franchise.
+-- Tabel devices tidak dibukanya sama sekali: kode pemasangan, PIN, dan cadangan pengaturan tablet ada di
+-- sana, jadi admin grup membaca tablet lewat fungsi view_devices.
 
 drop policy if exists tenant_all on public.devices;
 create policy tenant_all on public.devices for all to authenticated
@@ -556,6 +609,9 @@ create policy tenant_all on public.vouchers for all to authenticated
 -- Voucher dibuat dan dihapus dari dashboard; yang menandainya terpakai hanya tablet (lewat fungsi).
 grant select, delete on public.vouchers to authenticated;
 grant insert (franchise_id, code, label, expires_at) on public.vouchers to authenticated;
+drop policy if exists group_read on public.vouchers;
+create policy group_read on public.vouchers for select to authenticated
+  using (franchise_id = any ((select public.my_group())::uuid[]));
 
 -- Dashboard mendapat kabar langsung saat voucher dipakai di booth (Supabase Realtime). Aturan akses di
 -- atas tetap berlaku: setiap akun hanya menerima perubahan voucher franchise-nya sendiri. Dashboard hanya
@@ -576,37 +632,40 @@ create policy tenant_all on public.frames for all to authenticated
   using ((select public.is_superadmin()) or franchise_id = (select public.my_franchise()))
   with check ((select public.is_superadmin()) or franchise_id = (select public.my_franchise()));
 grant select, insert, update, delete on public.frames to authenticated;
+drop policy if exists group_read on public.frames;
+create policy group_read on public.frames for select to authenticated
+  using (franchise_id = any ((select public.my_group())::uuid[]));
 
 -- Transaksi, pembayaran dan hasil foto hanya dibaca; yang menulis adalah tablet (lewat fungsi) dan Edge Functions.
 drop policy if exists tenant_read on public.transactions;
 create policy tenant_read on public.transactions for select to authenticated
-  using ((select public.is_superadmin()) or franchise_id = (select public.my_franchise()));
+  using ((select public.is_superadmin()) or franchise_id = (select public.my_franchise()) or franchise_id = any ((select public.my_group())::uuid[]));
 grant select on public.transactions to authenticated;
 
 drop policy if exists tenant_read on public.payments;
 create policy tenant_read on public.payments for select to authenticated
-  using ((select public.is_superadmin()) or franchise_id = (select public.my_franchise()));
+  using ((select public.is_superadmin()) or franchise_id = (select public.my_franchise()) or franchise_id = any ((select public.my_group())::uuid[]));
 grant select on public.payments to authenticated;
 
 drop policy if exists tenant_read on public.shares;
 create policy tenant_read on public.shares for select to authenticated
-  using ((select public.is_superadmin()) or franchise_id = (select public.my_franchise()));
+  using ((select public.is_superadmin()) or franchise_id = (select public.my_franchise()) or franchise_id = any ((select public.my_group())::uuid[]));
 grant select on public.shares to authenticated;
 
 -- Rekening dan pencairan dibaca franchise-nya sendiri; yang menulis hanya fungsi wallet_* dan admin_payout_*.
 drop policy if exists tenant_read on public.wallet_banks;
 create policy tenant_read on public.wallet_banks for select to authenticated
-  using ((select public.is_superadmin()) or franchise_id = (select public.my_franchise()));
+  using ((select public.is_superadmin()) or franchise_id = (select public.my_franchise()) or franchise_id = any ((select public.my_group())::uuid[]));
 grant select on public.wallet_banks to authenticated;
 
 drop policy if exists tenant_read on public.payouts;
 create policy tenant_read on public.payouts for select to authenticated
-  using ((select public.is_superadmin()) or franchise_id = (select public.my_franchise()));
+  using ((select public.is_superadmin()) or franchise_id = (select public.my_franchise()) or franchise_id = any ((select public.my_group())::uuid[]));
 grant select on public.payouts to authenticated;
 
 drop policy if exists tenant_read on public.ai_edits;
 create policy tenant_read on public.ai_edits for select to authenticated
-  using ((select public.is_superadmin()) or franchise_id = (select public.my_franchise()));
+  using ((select public.is_superadmin()) or franchise_id = (select public.my_franchise()) or franchise_id = any ((select public.my_group())::uuid[]));
 grant select on public.ai_edits to authenticated;
 
 -- ---------------------------------------------------------------- fungsi untuk tablet
@@ -673,8 +732,9 @@ begin
   end if;
   select * into f from franchises where id = d.franchise_id;
   select * into pl from platform where id = 1;
-  -- Ikut berubah saat edit foto AI franchise ini dinyalakan atau dimatikan, supaya tablet mengambil ulang.
-  version := f.config_at::text || '|' || pl.updated_at::text || '|' || f.ai_enabled::text;
+  -- Ikut berubah saat edit foto AI atau baris merek di struk franchise ini dinyalakan atau dimatikan, supaya
+  -- tablet mengambil ulang.
+  version := f.config_at::text || '|' || pl.updated_at::text || '|' || f.ai_enabled::text || '|' || f.receipt_line::text;
   result := jsonb_build_object(
     'id', d.id,
     'name', d.name,
@@ -697,6 +757,8 @@ begin
     result := result || jsonb_build_object(
       'outlet', f.config,
       'platform', pl.config || jsonb_build_object('ai', jsonb_build_object('enabled', f.ai_enabled))
+                  -- Franchise yang baris merek platformnya dimatikan menerima baris kosong.
+                  || case when f.receipt_line then '{}'::jsonb else jsonb_build_object('receiptLine', '') end
     );
   end if;
   return result;
@@ -914,12 +976,16 @@ revoke execute on function public.is_superadmin() from public, anon;
 revoke execute on function public.is_finance() from public, anon;
 revoke execute on function public.my_franchise() from public, anon;
 revoke execute on function public.can_access(uuid) from public, anon;
+revoke execute on function public.my_group() from public, anon;
+revoke execute on function public.can_view(uuid) from public, anon;
 revoke execute on function public.whoami() from public, anon;
 revoke execute on function public.password_changed() from public, anon;
 grant execute on function public.is_superadmin() to authenticated;
 grant execute on function public.is_finance() to authenticated;
 grant execute on function public.my_franchise() to authenticated;
 grant execute on function public.can_access(uuid) to authenticated;
+grant execute on function public.my_group() to authenticated;
+grant execute on function public.can_view(uuid) to authenticated;
 grant execute on function public.whoami() to authenticated;
 grant execute on function public.password_changed() to authenticated;
 
@@ -932,7 +998,7 @@ declare
   f franchises;
   grace int := grace_days();
 begin
-  if not can_access(p_franchise) then
+  if not can_view(p_franchise) then
     return jsonb_build_object('error', 'forbidden');
   end if;
   select * into f from franchises where id = p_franchise;
@@ -1027,7 +1093,110 @@ revoke execute on function public.save_outlet(uuid, jsonb) from public, anon;
 revoke execute on function public.stats_daily(timestamptz, timestamptz, text, uuid) from public, anon;
 revoke execute on function public.voucher_counts(uuid) from public, anon;
 
+-- ---------------------------------------------------------------- fungsi untuk admin grup
+
+-- Franchise yang dipantau admin grup yang sedang masuk, dengan keadaan langganan dan ringkasan 30 hari
+-- terakhir. Seperti daftar milik superadmin, tetapi tanpa catatan superadmin, saldo dompet, dan pengaturan AI.
+create or replace function public.group_overview()
+returns jsonb
+language plpgsql stable security definer set search_path = public
+as $$
+declare
+  grace int := grace_days();
+begin
+  if not exists (select 1 from group_admins where user_id = auth.uid()) then
+    return jsonb_build_object('error', 'forbidden');
+  end if;
+  return jsonb_build_object('today', (now() at time zone 'Asia/Jakarta')::date, 'grace_days', grace, 'franchises', coalesce((
+    select jsonb_agg(jsonb_build_object(
+      'id', f.id, 'name', f.name, 'active', f.active, 'paid_until', f.paid_until,
+      'state', franchise_state(f.active, f.paid_until, grace), 'created_at', f.created_at,
+      'devices', (select count(*) from devices d where d.franchise_id = f.id),
+      'devices_online', (select count(*) from devices d where d.franchise_id = f.id and d.last_seen_at > now() - interval '3 minutes'),
+      'last_seen_at', (select max(d.last_seen_at) from devices d where d.franchise_id = f.id),
+      'sessions_30d', (select count(*) from transactions t where t.franchise_id = f.id and not t.extra and t.at > now() - interval '30 days'),
+      'revenue_30d', (select coalesce(sum(case when t.method in ('qris', 'cash') then t.price else 0 end), 0)
+                      from transactions t where t.franchise_id = f.id and t.at > now() - interval '30 days')
+    ) order by f.name)
+    from franchises f
+    join group_franchises g on g.franchise_id = f.id and g.user_id = auth.uid()
+  ), '[]'::jsonb));
+end;
+$$;
+
+-- Tablet sebuah franchise untuk yang hanya memantau: tanpa kode pemasangan, PIN, dan cadangan pengaturannya,
+-- karena dengan kode dan PIN orang bisa memasang tablet lain ke franchise itu.
+create or replace function public.view_devices(p_franchise uuid)
+returns jsonb
+language plpgsql stable security definer set search_path = public
+as $$
+begin
+  if not can_view(p_franchise) then
+    return jsonb_build_object('error', 'forbidden');
+  end if;
+  return jsonb_build_object('devices', coalesce((
+    select jsonb_agg(jsonb_build_object(
+      'id', d.id, 'name', d.name, 'frames', d.frames, 'active', d.active, 'status', d.status,
+      'paired', d.token_hash is not null, 'paired_at', d.paired_at, 'last_seen_at', d.last_seen_at,
+      'settings_at', d.settings_at, 'created_at', d.created_at
+    ) order by d.created_at)
+    from devices d where d.franchise_id = p_franchise
+  ), '[]'::jsonb));
+end;
+$$;
+
+revoke execute on function public.group_overview() from public, anon;
+revoke execute on function public.view_devices(uuid) from public, anon;
+grant execute on function public.group_overview() to authenticated;
+grant execute on function public.view_devices(uuid) to authenticated;
+
 -- ---------------------------------------------------------------- fungsi untuk superadmin
+
+-- Semua admin grup dengan franchise yang dipantau masing-masing, hanya untuk superadmin.
+create or replace function public.admin_groups()
+returns jsonb
+language plpgsql stable security definer set search_path = public
+as $$
+begin
+  if not is_superadmin() then
+    return jsonb_build_object('error', 'forbidden');
+  end if;
+  return jsonb_build_object('users', coalesce((
+    select jsonb_agg(jsonb_build_object(
+      'user_id', x.user_id, 'email', u.email, 'created_at', x.created_at,
+      'last_sign_in_at', u.last_sign_in_at, 'must_change_password', x.must_change_password,
+      'franchises', coalesce((select jsonb_agg(g.franchise_id) from group_franchises g where g.user_id = x.user_id), '[]'::jsonb)
+    ) order by x.created_at)
+    from group_admins x join auth.users u on u.id = x.user_id
+  ), '[]'::jsonb));
+end;
+$$;
+
+-- Superadmin menentukan franchise mana saja yang dipantau satu admin grup; daftar ini menggantikan yang lama.
+-- Franchise yang tidak dikenal diabaikan.
+create or replace function public.admin_group_set(p_user uuid, p_franchises uuid[])
+returns jsonb
+language plpgsql security definer set search_path = public
+as $$
+begin
+  if not is_superadmin() then
+    return jsonb_build_object('error', 'forbidden');
+  end if;
+  if not exists (select 1 from group_admins where user_id = p_user) then
+    return jsonb_build_object('error', 'not-found');
+  end if;
+  delete from group_franchises where user_id = p_user and not (franchise_id = any (coalesce(p_franchises, '{}'::uuid[])));
+  insert into group_franchises (user_id, franchise_id)
+  select p_user, f.id from franchises f where f.id = any (coalesce(p_franchises, '{}'::uuid[]))
+  on conflict do nothing;
+  return jsonb_build_object('ok', true, 'count', (select count(*) from group_franchises where user_id = p_user));
+end;
+$$;
+
+revoke execute on function public.admin_groups() from public, anon;
+revoke execute on function public.admin_group_set(uuid, uuid[]) from public, anon;
+grant execute on function public.admin_groups() to authenticated;
+grant execute on function public.admin_group_set(uuid, uuid[]) to authenticated;
 
 -- Semua franchise dengan keadaan langganan dan ringkasan 30 hari terakhir.
 create or replace function public.admin_franchises()
@@ -1044,7 +1213,7 @@ begin
     select jsonb_agg(jsonb_build_object(
       'id', f.id, 'name', f.name, 'active', f.active, 'paid_until', f.paid_until, 'note', f.note,
       'state', franchise_state(f.active, f.paid_until, grace), 'created_at', f.created_at,
-      'ai_enabled', f.ai_enabled, 'ai_monthly_limit', f.ai_monthly_limit,
+      'ai_enabled', f.ai_enabled, 'ai_monthly_limit', f.ai_monthly_limit, 'receipt_line', f.receipt_line,
       'wallet_enabled', f.wallet_enabled, 'wallet_blocked', f.wallet_blocked, 'wallet_agreed_at', f.wallet_agreed_at,
       'wallet_available', wallet_available(f.id),
       'ai_month', (select count(*) from ai_edits e where e.franchise_id = f.id and e.status = 'done'
@@ -1144,7 +1313,7 @@ as $$
   );
 $$;
 
--- Akun dengan email ini, kalau sudah ada: id-nya, dan apakah sudah terpakai (superadmin, akun keuangan, atau admin franchise).
+-- Akun dengan email ini, kalau sudah ada: id-nya, dan apakah sudah terpakai (superadmin, akun keuangan, admin grup, atau admin franchise).
 create or replace function public.svc_user_by_email(p_email text)
 returns jsonb
 language sql stable security definer set search_path = public
@@ -1154,6 +1323,7 @@ as $$
       'user_id', u.id,
       'superadmin', exists (select 1 from superadmins s where s.user_id = u.id),
       'finance', exists (select 1 from finance_users x where x.user_id = u.id),
+      'group', exists (select 1 from group_admins g where g.user_id = u.id),
       'franchise_id', (select m.franchise_id from members m where m.user_id = u.id)
     )
     from auth.users u where lower(u.email) = lower(trim(p_email))
@@ -1169,8 +1339,8 @@ begin
   if not exists (select 1 from franchises where id = p_franchise) then
     return jsonb_build_object('error', 'not-found');
   end if;
-  -- Satu akun satu peran: akun keuangan tidak sekaligus menjadi admin franchise.
-  if exists (select 1 from finance_users where user_id = p_user) then
+  -- Satu akun satu peran: akun keuangan atau admin grup tidak sekaligus menjadi admin franchise.
+  if exists (select 1 from finance_users where user_id = p_user) or exists (select 1 from group_admins where user_id = p_user) then
     return jsonb_build_object('error', 'taken');
   end if;
   insert into members (user_id, franchise_id, must_change_password)
@@ -1191,17 +1361,19 @@ as $$
   select jsonb_build_object(
     'franchise_id', (select franchise_id from members where user_id = p_user),
     'superadmin', exists (select 1 from superadmins where user_id = p_user),
-    'finance', exists (select 1 from finance_users where user_id = p_user)
+    'finance', exists (select 1 from finance_users where user_id = p_user),
+    'group', exists (select 1 from group_admins where user_id = p_user)
   );
 $$;
 
--- Akun keuangan: satu akun satu peran, jadi tidak untuk superadmin atau admin franchise.
+-- Akun keuangan: satu akun satu peran, jadi tidak untuk superadmin, admin franchise, atau admin grup.
 create or replace function public.svc_finance_add(p_user uuid, p_temp boolean)
 returns jsonb
 language plpgsql security definer set search_path = public
 as $$
 begin
-  if exists (select 1 from superadmins where user_id = p_user) or exists (select 1 from members where user_id = p_user) then
+  if exists (select 1 from superadmins where user_id = p_user) or exists (select 1 from members where user_id = p_user)
+     or exists (select 1 from group_admins where user_id = p_user) then
     return jsonb_build_object('error', 'taken');
   end if;
   insert into finance_users (user_id, must_change_password)
@@ -1223,6 +1395,38 @@ returns void
 language sql security definer set search_path = public
 as $$
   delete from finance_users where user_id = p_user;
+$$;
+
+-- Admin grup: satu akun satu peran, jadi tidak untuk superadmin, admin franchise, atau akun keuangan.
+create or replace function public.svc_group_add(p_user uuid, p_temp boolean)
+returns jsonb
+language plpgsql security definer set search_path = public
+as $$
+begin
+  if exists (select 1 from superadmins where user_id = p_user) or exists (select 1 from members where user_id = p_user)
+     or exists (select 1 from finance_users where user_id = p_user) then
+    return jsonb_build_object('error', 'taken');
+  end if;
+  insert into group_admins (user_id, must_change_password)
+  values (p_user, coalesce(p_temp, false))
+  on conflict (user_id) do nothing;
+  return jsonb_build_object('ok', true);
+end;
+$$;
+
+create or replace function public.svc_group_flag(p_user uuid, p_temp boolean)
+returns void
+language sql security definer set search_path = public
+as $$
+  update group_admins set must_change_password = coalesce(p_temp, false) where user_id = p_user;
+$$;
+
+-- Franchise yang dipantaunya ikut terhapus (on delete cascade).
+create or replace function public.svc_group_remove(p_user uuid)
+returns void
+language sql security definer set search_path = public
+as $$
+  delete from group_admins where user_id = p_user;
 $$;
 
 create or replace function public.svc_member_flag(p_user uuid, p_temp boolean)
@@ -1296,6 +1500,7 @@ begin
     'svc_is_superadmin(uuid)', 'svc_can_access(uuid, uuid)', 'svc_user_by_email(text)', 'svc_member_add(uuid, uuid, boolean)',
     'svc_member_of(uuid)', 'svc_member_flag(uuid, boolean)', 'svc_member_remove(uuid)',
     'svc_finance_add(uuid, boolean)', 'svc_finance_flag(uuid, boolean)', 'svc_finance_remove(uuid)',
+    'svc_group_add(uuid, boolean)', 'svc_group_flag(uuid, boolean)', 'svc_group_remove(uuid)',
     'svc_franchise_members(uuid)', 'svc_franchise_delete(uuid)',
     'svc_doku_get(uuid)', 'svc_doku_save(uuid, jsonb, text)', 'svc_doku_clear(uuid)'
   ] loop
@@ -1721,6 +1926,29 @@ $$;
 
 revoke execute on function public.admin_franchise_ai(uuid, boolean, int) from public, anon;
 grant execute on function public.admin_franchise_ai(uuid, boolean, int) to authenticated;
+
+-- Superadmin menampilkan atau menyembunyikan baris merek platform di struk satu franchise.
+create or replace function public.admin_franchise_receipt_line(p_franchise uuid, p_shown boolean)
+returns jsonb
+language plpgsql security definer set search_path = public
+as $$
+begin
+  if not is_superadmin() then
+    return jsonb_build_object('error', 'forbidden');
+  end if;
+  if p_shown is null then
+    return jsonb_build_object('error', 'bad-request');
+  end if;
+  update franchises set receipt_line = p_shown where id = p_franchise;
+  if not found then
+    return jsonb_build_object('error', 'not-found');
+  end if;
+  return jsonb_build_object('ok', true);
+end;
+$$;
+
+revoke execute on function public.admin_franchise_receipt_line(uuid, boolean) from public, anon;
+grant execute on function public.admin_franchise_receipt_line(uuid, boolean) to authenticated;
 revoke execute on function public.share_ai_begin(text, text, text) from public, anon, authenticated;
 revoke execute on function public.share_ai_finish(uuid, boolean, jsonb, text) from public, anon, authenticated;
 revoke execute on function public.ai_usage() from public, anon;
@@ -1755,7 +1983,7 @@ as $$
                     where franchise_id = p_franchise and status in ('requested', 'paid')), 0);
 $$;
 
--- Ringkasan dompet satu franchise, untuk admin franchise itu dan superadmin.
+-- Ringkasan dompet satu franchise, untuk admin franchise itu, superadmin, dan admin grup yang memantaunya.
 create or replace function public.wallet_summary(p_franchise uuid)
 returns jsonb
 language plpgsql stable security definer set search_path = public
@@ -1765,7 +1993,7 @@ declare
   fee record;
   last_at timestamptz;
 begin
-  if not can_access(p_franchise) then
+  if not can_view(p_franchise) then
     return jsonb_build_object('error', 'forbidden');
   end if;
   select * into f from franchises where id = p_franchise;

@@ -3,8 +3,10 @@ import { newShareCode } from '../lib/cloud/shared';
 import { normalizeCode, voucherStatus, type VoucherStatus } from '../lib/vouchers';
 import { DEFAULT_PLATFORM, type PlatformConfig } from '../lib/cloud/shared';
 import {
+  FORBIDDEN,
   newDeviceCode,
   newDevicePin,
+  watchOnly,
   type Account,
   type AdminApi,
   type BankAccount,
@@ -13,6 +15,8 @@ import {
   type DokuState,
   type Franchise,
   type FranchiseRow,
+  type GroupApi,
+  type GroupRow,
   type MemberRow,
   type OwnerApi,
   type PaymentRow,
@@ -34,6 +38,8 @@ function seeded(seed: number): () => number {
 
 const MINUTE = 60_000;
 const DAY = 86_400_000;
+/** The example's admin grup. */
+const GROUP_EMAIL = 'wilayah@contoh.id';
 
 interface DemoFranchise extends Franchise {
   active: boolean;
@@ -44,6 +50,8 @@ interface DemoFranchise extends Franchise {
   booths: string[];
   /** The AI version of a photo: sold to this franchise or not, its monthly limit, and how many it made this month. */
   ai: { enabled: boolean; limit: number; month: number };
+  /** The platform's line at the bottom of its receipts was switched off by the platform owner; absent means it is printed. */
+  noReceiptLine?: boolean;
   /**
    * Titip saldo: `on` is the franchise's own choice (made at `agreedAt`), `blocked` the platform owner's stop.
    * `books` says its example QRIS count as money in the wallet: true once it has ever been on.
@@ -67,7 +75,15 @@ function stateOf(franchise: Pick<DemoFranchise, 'active' | 'paid_until'>, graceD
  * connected: a platform owner with three franchises. Everything works, and
  * everything is forgotten on reload.
  */
-export function createDemo(): { account: Account; financeAccount: Account; admin: AdminApi; apiFor(franchise: Franchise): OwnerApi } {
+export function createDemo(): {
+  account: Account;
+  financeAccount: Account;
+  groupAccount: Account;
+  admin: AdminApi;
+  group: GroupApi;
+  /** `watching`: as the example's admin grup sees it, which is everything of its franchises and no way to change it. */
+  apiFor(franchise: Franchise, watching?: boolean): OwnerApi;
+} {
   let platform: PlatformConfig = { ...DEFAULT_PLATFORM };
   let franchises: DemoFranchise[] = [
     { id: 'demo-pusat', name: 'Foto Senja', active: true, paid_until: null, note: 'Booth milik sendiri', created_at: new Date(Date.now() - 60 * DAY).toISOString(), seed: 7, booths: ['Booth Kafe Senja', 'Booth Mal Lantai 2', 'Booth Acara'], ai: { enabled: true, limit: 300, month: 61 }, wallet: { ...NO_WALLET } },
@@ -84,10 +100,15 @@ export function createDemo(): { account: Account; financeAccount: Account; admin
     ['demo-budi', [{ user_id: 'demo-u1', email: 'budi@contoh.id', created_at: new Date(Date.now() - 26 * DAY).toISOString(), last_sign_in_at: new Date(Date.now() - DAY).toISOString(), must_change_password: false }]],
     ['demo-citra', [{ user_id: 'demo-u2', email: 'citra@contoh.id', created_at: new Date(Date.now() - 34 * DAY).toISOString(), last_sign_in_at: null, must_change_password: true }]],
   ]);
+  // Admin grup: who watches which franchises. The example has one, for two of the three.
+  let groups: GroupRow[] = [
+    { user_id: 'demo-g1', email: GROUP_EMAIL, created_at: new Date(Date.now() - 12 * DAY).toISOString(), last_sign_in_at: new Date(Date.now() - 3 * 3600_000).toISOString(), must_change_password: false, franchises: ['demo-budi', 'demo-citra'] },
+  ];
   const apis = new Map<string, OwnerApi>();
   const find = (id: string) => franchises.find((franchise) => franchise.id === id);
+  const watched = () => groups.find((user) => user.email === GROUP_EMAIL)?.franchises ?? [];
 
-  const apiFor = (franchise: Franchise): OwnerApi => {
+  const ownerApiFor = (franchise: Franchise): OwnerApi => {
     const known = find(franchise.id);
     const existing = apis.get(franchise.id);
     if (existing) return { ...existing, franchise };
@@ -115,6 +136,9 @@ export function createDemo(): { account: Account; financeAccount: Account; admin
   let finance: MemberRow[] = [
     { user_id: 'demo-finance-1', email: 'keuangan@contoh.id', created_at: new Date(Date.now() - 20 * DAY).toISOString(), last_sign_in_at: new Date(Date.now() - 2 * DAY).toISOString(), must_change_password: false },
   ];
+  // One account, one role: an email already in use anywhere is not given another.
+  const emailTaken = (email: string) =>
+    finance.some((user) => user.email === email) || groups.some((user) => user.email === email) || [...members.values()].flat().some((member) => member.email === email);
   // Who the example is being looked at as, for the "settled by" of a payout.
   const viewer = () => (location.hash.startsWith('#finance') ? 'keuangan@contoh.id' : 'pemilik@contoh.id');
 
@@ -144,6 +168,7 @@ export function createDemo(): { account: Account; financeAccount: Account; admin
             ai_enabled: franchise.ai.enabled,
             ai_monthly_limit: franchise.ai.limit,
             ai_month: franchise.ai.month,
+            receipt_line: franchise.noReceiptLine !== true,
             wallet_enabled: franchise.wallet.on,
             wallet_blocked: franchise.wallet.blocked,
             wallet_agreed_at: franchise.wallet.agreedAt,
@@ -195,11 +220,30 @@ export function createDemo(): { account: Account; financeAccount: Account; admin
           : row,
       );
     },
+    async listGroups() {
+      return structuredClone(groups);
+    },
+    async addGroup(email) {
+      if (emailTaken(email)) throw new Error('Email itu sudah dipakai akun lain.');
+      const id = crypto.randomUUID();
+      groups = [...groups, { user_id: id, email, created_at: new Date().toISOString(), last_sign_in_at: null, must_change_password: true, franchises: [] }];
+      return id;
+    },
+    async setGroupFranchises(userId, franchiseIds) {
+      const known = franchiseIds.filter((id) => find(id));
+      groups = groups.map((user) => (user.user_id === userId ? { ...user, franchises: known } : user));
+    },
+    async setGroupPassword(userId) {
+      groups = groups.map((user) => (user.user_id === userId ? { ...user, must_change_password: true } : user));
+    },
+    async removeGroup(userId) {
+      groups = groups.filter((user) => user.user_id !== userId);
+    },
     async listFinance() {
       return structuredClone(finance);
     },
     async addFinance(email) {
-      if (finance.some((user) => user.email === email) || [...members.values()].flat().some((member) => member.email === email)) throw new Error('Email itu sudah dipakai akun lain.');
+      if (emailTaken(email)) throw new Error('Email itu sudah dipakai akun lain.');
       finance = [...finance, { user_id: crypto.randomUUID(), email, created_at: new Date().toISOString(), last_sign_in_at: null, must_change_password: true }];
     },
     async setFinancePassword(userId) {
@@ -208,6 +252,9 @@ export function createDemo(): { account: Account; financeAccount: Account; admin
     async removeFinance(userId) {
       finance = finance.filter((user) => user.user_id !== userId);
     },
+    async setFranchiseReceiptLine(id, shown) {
+      franchises = franchises.map((franchise) => (franchise.id === id ? { ...franchise, noReceiptLine: !shown } : franchise));
+    },
     async setFranchiseAi(id, enabled, monthlyLimit) {
       franchises = franchises.map((franchise) => (franchise.id === id ? { ...franchise, ai: { ...franchise.ai, enabled, limit: monthlyLimit } } : franchise));
     },
@@ -215,12 +262,13 @@ export function createDemo(): { account: Account; financeAccount: Account; admin
       franchises = franchises.filter((franchise) => franchise.id !== id);
       apis.delete(id);
       members.delete(id);
+      groups = groups.map((user) => ({ ...user, franchises: user.franchises.filter((watchedId) => watchedId !== id) }));
     },
     async listMembers(franchiseId) {
       return structuredClone(members.get(franchiseId) ?? []);
     },
     async addMember(franchiseId, email) {
-      if ([...members.values()].flat().some((member) => member.email === email)) throw new Error('Email itu sudah dipakai akun lain.');
+      if (emailTaken(email)) throw new Error('Email itu sudah dipakai akun lain.');
       members.set(franchiseId, [
         ...(members.get(franchiseId) ?? []),
         { user_id: crypto.randomUUID(), email, created_at: new Date().toISOString(), last_sign_in_at: null, must_change_password: true },
@@ -254,11 +302,53 @@ export function createDemo(): { account: Account; financeAccount: Account; admin
     },
   };
 
+  // What the example's admin grup has: the franchises picked for it, each as the platform owner's list shows it.
+  const group: GroupApi = {
+    async listFranchises() {
+      const all = await admin.listFranchises();
+      const mine = watched();
+      return {
+        today: all.today,
+        graceDays: all.graceDays,
+        franchises: all.franchises
+          .filter((row) => mine.includes(row.id))
+          .map(({ id, name, active, paid_until, state, created_at, devices, devices_online, last_seen_at, sessions_30d, revenue_30d }) => ({ id, name, active, paid_until, state, created_at, devices, devices_online, last_seen_at, sessions_30d, revenue_30d }))
+          .sort((a, b) => a.name.localeCompare(b.name)),
+      };
+    },
+    async getPlatform() {
+      return { ...platform };
+    },
+  };
+
+  const apiFor = (franchise: Franchise, watching = false): OwnerApi => {
+    if (!watching) return ownerApiFor(franchise);
+    // Like the server: a franchise that was not picked for the admin grup stays closed.
+    const open = watched().includes(franchise.id);
+    const api = ownerApiFor(franchise);
+    return watchOnly({
+      ...api,
+      email: GROUP_EMAIL,
+      superadmin: false,
+      async status() {
+        if (!open) throw new Error(FORBIDDEN);
+        return api.status();
+      },
+      // Without the code and PIN that pair a tablet.
+      async listDevices() {
+        return (await api.listDevices()).map((device) => ({ ...device, code: '', pin: '', pin_fails: 0 }));
+      },
+    });
+  };
+
   return {
-    account: { email: 'pemilik@contoh.id', superadmin: true, finance: false, franchise: null, mustChangePassword: false },
+    account: { email: 'pemilik@contoh.id', superadmin: true, finance: false, group: false, franchise: null, mustChangePassword: false },
     // What the example looks like to finance staff, opened at #finance.
-    financeAccount: { email: 'keuangan@contoh.id', superadmin: false, finance: true, franchise: null, mustChangePassword: false },
+    financeAccount: { email: 'keuangan@contoh.id', superadmin: false, finance: true, group: false, franchise: null, mustChangePassword: false },
+    // And to an admin grup, opened with "?demo=grup".
+    groupAccount: { email: GROUP_EMAIL, superadmin: false, finance: false, group: true, franchise: null, mustChangePassword: false },
     admin,
+    group,
     apiFor,
   };
 }
@@ -405,6 +495,7 @@ function createDemoApi(
     demo: true,
     email: 'pemilik@contoh.id',
     superadmin: true,
+    readOnly: false,
     franchise,
     async signOut() {},
     async changePassword() {},

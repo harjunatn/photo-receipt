@@ -2,16 +2,15 @@ import { useEffect, useState } from 'preact/hooks';
 import { addDays, appLinks, handoverText } from '../lib/cloud/shared';
 import { formatRupiah } from '../lib/settings';
 import { toast } from '../ui/components';
-import { newTempPassword, type AdminApi, type FranchiseRow, type MemberRow, type SubscriptionState } from './api';
+import { newTempPassword, type AdminApi, type FranchiseRow, type MemberRow } from './api';
 import type { AdminPageProps } from './Dashboard';
+import { GroupAdmins, STATE_LABEL, STATE_TAG } from './Groups';
 import { HandoverDialog, type Handover } from './Handover';
 import { addMonths, extendFrom } from './stats';
 import { CardFlow } from '../ui/CardFlow';
 import { costRange } from './PlatformSettings';
 import { LoadState, PageHead, Tile, ago, dateOnly, dateTime, describe, useLoad } from './ui';
 
-const STATE_LABEL: Record<SubscriptionState, string> = { active: 'Aktif', grace: 'Masa tenggang', expired: 'Langganan berakhir', suspended: 'Dihentikan' };
-const STATE_TAG: Record<SubscriptionState, string> = { active: 'ok', grace: 'warn', expired: 'err', suspended: 'err' };
 
 /** The platform owner's list of franchises: who they are, whether they have paid, and how their booths are doing. */
 export function Franchises({ admin, current, open, changed }: AdminPageProps) {
@@ -113,6 +112,7 @@ export function Franchises({ admin, current, open, changed }: AdminPageProps) {
               <h2 class="grow">{row.name}</h2>
               {current?.id === row.id && <span class="tag">Sedang dibuka</span>}
               {row.ai_enabled && <span class="tag">AI</span>}
+              {!row.receipt_line && <span class="tag">Struk tanpa merek platform</span>}
               {row.wallet_enabled && <span class="tag">Titip saldo</span>}
               {row.wallet_blocked && <span class="tag warn">Titip saldo dihentikan</span>}
               <span class={`tag ${STATE_TAG[row.state]}`}>{STATE_LABEL[row.state]}</span>
@@ -187,6 +187,8 @@ export function Franchises({ admin, current, open, changed }: AdminPageProps) {
         ))}
       </div>
 
+      {load.data && <GroupAdmins admin={admin} franchises={rows.map((row) => ({ id: row.id, name: row.name }))} />}
+
       {handover && (
         <HandoverDialog
           handover={handover}
@@ -221,6 +223,8 @@ function FranchiseEditor(props: {
   // The AI version of a photo is sold per franchise: its own switch and monthly limit, saved on their own.
   const [aiOn, setAiOn] = useState(row.ai_enabled);
   const [aiLimit, setAiLimit] = useState(String(row.ai_monthly_limit));
+  // The platform's own line at the bottom of this franchise's receipts: printed unless switched off here.
+  const [receiptLine, setReceiptLine] = useState(row.receipt_line);
   // Titip saldo is the franchise's own choice; here the platform owner only lets it, or stops it.
   const [walletAllowed, setWalletAllowed] = useState(!row.wallet_blocked);
   const [busy, setBusy] = useState(false);
@@ -245,6 +249,10 @@ function FranchiseEditor(props: {
   useEffect(() => {
     setWalletAllowed(!row.wallet_blocked);
   }, [row.wallet_blocked]);
+
+  useEffect(() => {
+    setReceiptLine(row.receipt_line);
+  }, [row.receipt_line]);
 
   const limit = Number(aiLimit);
   const limitValid = aiLimit.trim() !== '' && Number.isInteger(limit) && limit >= 0 && limit <= 100_000;
@@ -274,6 +282,12 @@ function FranchiseEditor(props: {
       await admin.setFranchiseAi(row.id, aiOn, limit);
       props.onSaved({ id: row.id, name: row.name });
     }, aiOn ? 'Disimpan. Tablet franchise ini mengikutinya dalam satu-dua menit.' : 'Disimpan.');
+
+  const saveReceiptLine = () =>
+    run(async () => {
+      await admin.setFranchiseReceiptLine(row.id, receiptLine);
+      props.onSaved({ id: row.id, name: row.name });
+    }, 'Disimpan. Tablet franchise ini mengikutinya dalam satu-dua menit.');
 
   const saveWallet = () =>
     run(async () => {
@@ -380,6 +394,29 @@ function FranchiseEditor(props: {
         <div class="row">
           <button class="btn small primary" disabled={busy || !aiDirty || !limitValid} onClick={() => void saveAi()}>
             {aiDirty ? 'Simpan' : 'Tersimpan'}
+          </button>
+        </div>
+      </div>
+
+      <div class="panel" style={{ boxShadow: 'none' }}>
+        <h2>Merek platform di struk</h2>
+        <p class="hint">
+          Baris paling bawah struk berisi merek platform (diatur di <b>Pengaturan platform</b> → <b>Merek platform</b>). Matikan untuk
+          franchise yang memakai mereknya sendiri.
+        </p>
+        <label class="check">
+          <input type="checkbox" checked={receiptLine} onChange={(event) => setReceiptLine(event.currentTarget.checked)} />
+          <span>
+            Cetak baris merek platform di struk franchise ini
+            <small>
+              Kalau dimatikan, struk semua tablet franchise ini tercetak tanpa baris itu, begitu juga video slideshow dan versi korannya.
+              Tulisan kecil di layar tamu tidak ikut berubah. Admin franchise tidak bisa mengubahnya.
+            </small>
+          </span>
+        </label>
+        <div class="row">
+          <button class="btn small primary" disabled={busy || receiptLine === row.receipt_line} onClick={() => void saveReceiptLine()}>
+            {receiptLine === row.receipt_line ? 'Tersimpan' : 'Simpan'}
           </button>
         </div>
       </div>
