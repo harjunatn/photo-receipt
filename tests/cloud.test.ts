@@ -121,9 +121,12 @@ describe('the name a booth shows', () => {
     expect(hasOwnAccent('#0235fe')).toBe(true);
   });
 
-  it('has no built-in name that could show up at another franchise', () => {
+  it('has no built-in outlet name that could show up at another franchise', () => {
     expect(DEFAULT_SETTINGS.brand.title).toBe('');
-    expect(JSON.stringify(DEFAULT_SETTINGS).toLowerCase()).not.toContain('snaply');
+    const { platform, ...outlet } = DEFAULT_SETTINGS;
+    expect(JSON.stringify(outlet).toLowerCase()).not.toContain('snaply');
+    // The platform's own name is meant to be seen at every franchise (the owner chose Hello Snaply as its default).
+    expect(platform).toMatchObject({ name: 'Hello Snaply', watermark: 'didukung oleh Hello Snaply', receiptLine: '@hellosnaply' });
   });
 });
 
@@ -155,6 +158,7 @@ describe('pairing a tablet', () => {
         packages: [{ id: 'a', name: 'Paket Senja', description: '', price: 99000, prints: 1, active: true }],
         payment: { cashConfirm: false },
         share: { printQr: false },
+        welcome: { background: 'video', media: 'https://contoh.supabase.co/storage/v1/object/public/media/welcome/senja.mp4', label: 'Kopi Senja' },
       },
       ['film'],
     );
@@ -171,9 +175,11 @@ describe('pairing a tablet', () => {
     expect(next.payment).toEqual(DEFAULT_SETTINGS.payment);
     expect(next.share).toEqual(DEFAULT_SETTINGS.share);
     expect(next.frames).toEqual(DEFAULT_SETTINGS.frames);
+    expect(next.welcome).toEqual(DEFAULT_SETTINGS.welcome);
     expect(next.receipt.logo).toBe(DEFAULT_SETTINGS.receipt.logo);
     expect(next.receipt.title).toBe(DEFAULT_SETTINGS.receipt.title);
     expect(JSON.stringify(next)).not.toContain('Senja');
+    expect(JSON.stringify(next)).not.toContain('senja');
   });
 
   it('keeps what belongs to the tablet itself, also a receipt title it chose', () => {

@@ -11,7 +11,7 @@
 import { callerOf } from './accounts.ts';
 import { rpc, type Reply } from './handlers.ts';
 import { BUCKET_NAME, imageExt, readShareEnv, sign, type ShareEnv } from './share.ts';
-import { AI_STYLES, PLAIN_KINDS, promptFor } from './styles.ts';
+import { AI_STYLES, PLAIN_KINDS, promptFor, SAMPLE_PROMPT } from './styles.ts';
 
 export interface AiEnv extends ShareEnv {
   /** '' while the owner has not filled it in. */
@@ -111,13 +111,13 @@ interface Attempt {
 }
 
 /**
- * Asks Gemini to redraw the photo. Google documents image editing for this
- * model through its Interactions API; the older generateContent API is tried
- * when that one does not give a picture, so a change on either side does not
- * take the feature down.
+ * Asks Gemini to redraw the photo, or with no photo, to draw one from the
+ * words alone. Google documents image editing for this model through its
+ * Interactions API; the older generateContent API is tried when that one does
+ * not give a picture, so a change on either side does not take the feature down.
  */
-export async function drawWithGemini(env: Pick<AiEnv, 'geminiKey' | 'model' | 'imageSize'>, fetchFn: Fetch, prompt: string, photo: { type: string; bytes: Uint8Array }): Promise<Drawn> {
-  const data = toBase64(photo.bytes);
+export async function drawWithGemini(env: Pick<AiEnv, 'geminiKey' | 'model' | 'imageSize'>, fetchFn: Fetch, prompt: string, photo: { type: string; bytes: Uint8Array } | null): Promise<Drawn> {
+  const data = photo ? toBase64(photo.bytes) : '';
   const key = { 'x-goog-api-key': env.geminiKey, 'Content-Type': 'application/json' };
   const attempts: Attempt[] = [
     {
@@ -126,10 +126,7 @@ export async function drawWithGemini(env: Pick<AiEnv, 'geminiKey' | 'model' | 'i
       headers: { ...key, 'Api-Revision': '2026-05-20' },
       body: {
         model: env.model,
-        input: [
-          { type: 'text', text: prompt },
-          { type: 'image', mime_type: photo.type, data },
-        ],
+        input: [{ type: 'text', text: prompt }, ...(photo ? [{ type: 'image', mime_type: photo.type, data }] : [])],
         response_format: { type: 'image', mime_type: 'image/jpeg', image_size: env.imageSize },
       },
       output: ({ input: _sent, ...made }) => made,
@@ -139,7 +136,7 @@ export async function drawWithGemini(env: Pick<AiEnv, 'geminiKey' | 'model' | 'i
       url: `${GEMINI}/models/${encodeURIComponent(env.model)}:generateContent`,
       headers: key,
       body: {
-        contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: photo.type, data } }] }],
+        contents: [{ parts: [{ text: prompt }, ...(photo ? [{ inline_data: { mime_type: photo.type, data } }] : [])] }],
         generationConfig: { responseModalities: ['TEXT', 'IMAGE'], imageConfig: { imageSize: env.imageSize } },
       },
       output: (answer) => answer.candidates,
@@ -197,15 +194,66 @@ async function checkKey(env: AiEnv, fetchFn: Fetch): Promise<{ ok: boolean; mess
   }
 }
 
+/** null when the caller is the platform owner, signed in; otherwise the refusal to send back. */
+async function refuseUnlessOwner(env: AiEnv, fetchFn: Fetch, bearer: string): Promise<Reply | null> {
+  const caller = await callerOf(env, fetchFn, bearer);
+  if (!caller) return { status: 401, body: { error: 'signed-out' } };
+  if ((await rpc<boolean>(env, fetchFn, 'svc_is_superadmin', { p_user: caller.id })) !== true) return { status: 200, body: { error: 'forbidden' } };
+  return null;
+}
+
+/** Pictures the platform owner may send to have a style example drawn from. */
+const EXAMPLE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+/** The sample photo, as base64, at most: the dashboard sends a JPEG of at most 1280 pixels, far smaller than this. */
+const MAX_EXAMPLE_BASE64 = 6_000_000;
+
+/**
+ * One picture for the platform owner's style examples: with no style, the made-up sample photo; with a style, the
+ * sample photo the owner sent, redrawn exactly as a guest's photo would be. Nothing is kept here and nothing counts
+ * against a franchise's limit: the dashboard shrinks the picture and keeps it itself.
+ */
+async function drawExample(input: Record<string, unknown>, env: AiEnv, fetchFn: Fetch): Promise<Reply> {
+  const wanted = text(input.style);
+  const style = wanted ? AI_STYLES.find((entry) => entry.id === wanted) : undefined;
+  if (wanted && !style) return { status: 200, body: { error: 'bad-request' } };
+  let photo: { type: string; bytes: Uint8Array } | null = null;
+  if (style) {
+    const data = text(input.photo);
+    const type = text(input.type);
+    if (!EXAMPLE_TYPES.includes(type) || data.length === 0 || data.length > MAX_EXAMPLE_BASE64 || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) {
+      return { status: 200, body: { error: 'bad-request' } };
+    }
+    try {
+      photo = { type, bytes: fromBase64(data) };
+    } catch {
+      return { status: 200, body: { error: 'bad-request' } };
+    }
+  }
+  if (!env.geminiKey) return { status: 200, body: { error: 'no-key' } };
+  const drawn = await drawWithGemini(env, fetchFn, style ? promptFor(style) : SAMPLE_PROMPT, photo);
+  if (!drawn.ok) {
+    console.error(`share-ai contoh ${style?.id ?? 'foto contoh'}: ${drawn.detail}`);
+    return { status: 200, body: { error: drawn.reason === 'key' ? 'no-key' : drawn.reason } };
+  }
+  return { status: 200, body: { ok: true, type: drawn.type, image: toBase64(drawn.bytes) } };
+}
+
 export async function handleShareAi(input: Record<string, unknown>, bearer: string, env: AiEnv, fetchFn: Fetch = fetch, now: () => Date = () => new Date()): Promise<Reply> {
   // For the platform owner's settings page: is the key filled in, and does Google accept it? The key itself is never sent back.
   if (input.action === 'status') {
-    const caller = await callerOf(env, fetchFn, bearer);
-    if (!caller) return { status: 401, body: { error: 'signed-out' } };
-    if ((await rpc<boolean>(env, fetchFn, 'svc_is_superadmin', { p_user: caller.id })) !== true) return { status: 200, body: { error: 'forbidden' } };
+    const refused = await refuseUnlessOwner(env, fetchFn, bearer);
+    if (refused) return refused;
     const base = { has_key: env.geminiKey !== '', model: env.model, image_size: env.imageSize, storage: env.r2 !== null };
     if (!base.has_key || input.check !== true) return { status: 200, body: base };
     return { status: 200, body: { ...base, check: await checkKey(env, fetchFn) } };
+  }
+
+  // Also for the platform owner: the styles guests choose from, and an example of one, drawn one at a time.
+  if (input.action === 'example-styles' || input.action === 'example') {
+    const refused = await refuseUnlessOwner(env, fetchFn, bearer);
+    if (refused) return refused;
+    if (input.action === 'example-styles') return { status: 200, body: { styles: AI_STYLES.map(({ id, label }) => ({ id, label })) } };
+    return await drawExample(input, env, fetchFn);
   }
 
   if (!env.r2 || !BUCKET_NAME.test(env.r2.bucket)) return { status: 200, body: { error: 'not-configured' } };

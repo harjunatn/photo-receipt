@@ -123,6 +123,49 @@
   width: 100%;
 }
 
+/* Styles with the platform owner's example pictures: a tile each, like the photos above. */
+.share-ai-examples {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 8px;
+}
+
+.share-ai-examples button {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  border: 2px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: #fff;
+  color: var(--ink);
+  overflow: hidden;
+  font: inherit;
+  cursor: pointer;
+}
+
+.share-ai-examples button.on {
+  border-color: var(--ink);
+  box-shadow: 0 0 0 2px var(--ink);
+}
+
+.share-ai-examples img,
+.share-ai-examples i {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+  background: var(--line);
+}
+
+.share-ai-examples span {
+  padding: 7px 4px 8px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+  text-align: center;
+}
+
 .share-ai .banner {
   width: 100%;
 }

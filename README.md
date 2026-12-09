@@ -167,8 +167,8 @@ Nama yang tampil mengikuti siapa pemilik tabletnya, tidak ada nama yang tertanam
 | Judul struk | Diketik di tiap tablet (⚙ → Struk); selama belum diisi, mengikuti nama di layar tamu |
 | Judul tab dashboard | Nama franchise yang sedang dibuka · nama platform |
 
-Tablet yang dipasangkan ke perangkat franchise lain membuang nama, logo, harga, cara bayar, dan pilihan frame dari
-franchise sebelumnya. Yang diatur di tablet itu sendiri (printer, sesi, teks struk, PIN) tetap.
+Tablet yang dipasangkan ke perangkat franchise lain membuang nama, logo, layar sambutan, harga, cara bayar, dan pilihan
+frame dari franchise sebelumnya. Yang diatur di tablet itu sendiri (printer, sesi, teks struk, PIN) tetap.
 
 | Menu tiap franchise | Isi |
 | --- | --- |
@@ -178,15 +178,56 @@ franchise sebelumnya. Yang diatur di tablet itu sendiri (printer, sesi, teks str
 | Kasir QRIS | Setiap kode QR otomatis: lunas, tidak dibayar, dan "lunas tanpa sesi" yang perlu diperiksa |
 | Kode Promo | Voucher: buat massal, status aktif / terpakai / kedaluwarsa; berlaku di semua tablet, sekali pakai. Tombol salin di samping tiap kode (kode yang pernah disalin ditandai "disalin"); voucher yang dipakai di booth langsung muncul saat itu juga tanpa memuat ulang (Supabase Realtime) |
 | Galeri Frame | Satu daftar untuk semua frame: centang **Aktif** dan urutannya per booth; frame buatan sendiri punya **Edit** dan **Hapus** di kartunya, dan **+ Tambah frame** ada di kanan atas |
-| Pengaturan | Nama outlet, warna, logo, harga, cara bayar + gambar QRIS, akun DOKU, password |
+| Pengaturan | Nama outlet, warna, logo, **layar sambutan tablet**, harga, cara bayar + gambar QRIS, akun DOKU, password |
+
+**Layar sambutan tablet** (Pengaturan → Layar sambutan tablet) diatur per franchise dan berlaku di semua tabletnya,
+dengan pratinjau langsung (tablet mendatar atau tegak) di sebelahnya:
+
+- **Latar:** tema bawaan, satu warna, gambar / GIF (JPG, PNG, WebP, GIF, paling besar 10 MB; foto besar dikecilkan dulu
+  di browser), atau video yang diputar berulang tanpa suara (MP4 atau WebM, paling besar 30 MB; pakai MP4 H.264
+  supaya pasti jalan di tablet Android). **Redupkan latar** menambah selapis warna supaya tulisan tetap terbaca.
+- **Tulisan:** warna gelap atau terang, dan posisinya di salah satu dari 9 titik layar.
+- Contoh cetakan dan pita biru bisa dimatikan; label kecil di atas nama dan tulisan tombol mulai bisa diganti.
+
+File latar disimpan di bucket publik `media` di Supabase Storage (dibuat oleh `schema.sql`), di folder tiap franchise
+(`welcome/<id franchise>/`). Hanya admin franchise itu dan superadmin yang bisa menaruh file di sana, dan unggahan
+biasa ditolak kalau folder itu sudah berisi 8 file. Batas ini penjaga dari salah pakai, bukan kuota: orang yang sengaja
+mengunggah lewat jalan lain (tautan unggah bertanda tangan) bisa melewatinya, jadi kalau penyimpanan tiba-tiba
+membengkak, lihat folder franchise mana yang penuh di Supabase → Storage dan hapus isinya dari sana. Kalau file yang
+sedang dipakai ikut terhapus, tablet yang sudah menyimpan salinannya tetap menampilkan salinan itu, dan tablet lain
+memakai latar tema bawaan. Begitu pengaturan outlet franchise itu disimpan lagi lewat tombol **Simpan** di atas
+halaman Pengaturan (perubahan nama, harga, cara bayar, layar sambutan, dan semacamnya; pindah antara akun DOKU sendiri
+dan titip saldo saja, **Simpan kunci** DOKU, atau **Ganti password** tidak mengubah pengaturan outlet), file yang hilang
+dilepas dan semua tablet-nya memakai tema bawaan sampai admin-nya memilih file lagi.
+
+Tiap tablet mengunduh file latar sekali lalu menyimpan salinannya, jadi latar tetap tampil saat internet putus; kalau
+unduhannya terputus, tablet mencoba lagi begitu internetnya kembali, dan sesudah itu setiap 15 menit. Tiap franchise
+menyimpan satu file latar: yang tampil, atau yang terakhir dipilih kalau latarnya sedang tema, warna, atau jenis lain
+(gambar saat Video dipilih, dan sebaliknya), supaya bisa dipakai lagi tanpa mengunggah ulang. File itu baru dilepas
+kalau diganti file lain atau kalau **Kembalikan ke tampilan bawaan** disimpan. File yang sudah diganti dibuang saat
+Pengaturan disimpan. File yang dicoba lalu diganti file lain langsung dibuang, dan file coba-coba yang tidak ikut
+tersimpan dibuang saat Pengaturan disimpan atau perubahannya dibatalkan; sisa lain (misalnya dari halaman yang ditutup
+sebelum disimpan) dibuang setelah berumur satu jam menurut jam server, saat pengaturan berikutnya disimpan atau saat
+folder-nya penuh ketika mengunggah. File yang disimpan di pengaturan tidak pernah dibuang. Halaman Pengaturan yang
+sudah lama terbuka juga tidak mengembalikan latar lama: bagian layar sambutan yang tidak diubah di halaman itu
+disimpan seperti yang tersimpan terakhir (misalnya dari admin lain), dan halaman menolak menyimpan file latar baru
+yang ternyata sudah tidak ada.
+Ingat kuota Supabase: paket gratis memberi 1 GB penyimpanan dan 5 GB unduhan per bulan, dan setiap tablet mengunduh
+file latar sekali tiap kali diganti.
 
 ### Franchise dan langganan
 
-- **Menambah franchise:** menu **Franchise** → isi nama dan email adminnya → **Tambah franchise**. Password sementara
-  untuk admin itu ditampilkan sekali; **Salin semua** menyalin email, password, tautan dashboard, dan tautan aplikasi
-  booth sekaligus, siap ditempel ke pesan untuknya. Saat pertama masuk ia diminta membuat password sendiri. Satu
-  franchise boleh punya beberapa akun admin (tombol **Atur**). Lupa password: buat **Password baru** dari sana.
-- **Menghapus franchise** (Atur → Hapus franchise) menghapus semua datanya beserta login admin-adminnya.
+- **Menambah franchise:** menu **Franchise** → isi nama dan email adminnya → **Tambah franchise**. Password awal admin
+  itu bawaannya `12345678` (bisa diganti di formulir yang sama); **Salin semua** menyalin email, password, tautan
+  dashboard, dan tautan aplikasi booth sekaligus, siap ditempel ke pesan untuknya. Saat pertama masuk ia wajib membuat
+  password sendiri (dan tidak boleh `12345678`); sampai itu dilakukan, database menolak akun itu untuk apa pun, bukan
+  hanya dashboard-nya. Karena password awalnya sama untuk semua franchise baru, siapa pun yang tahu email admin baru
+  bisa mendahuluinya masuk dan mengganti password-nya: serahkan akunnya segera setelah dibuat, dan kalau adminnya
+  tidak bisa masuk, buat **Password baru** untuknya. Satu franchise boleh punya beberapa akun admin (tombol **Atur**;
+  admin tambahan, admin grup, dan akun keuangan tetap mendapat password sementara acak). Lupa password: buat
+  **Password baru** dari sana.
+- **Menghapus franchise** (Atur → Hapus franchise) menghapus semua datanya beserta login admin-adminnya dan file latar
+  layar sambutannya.
 - **Batas per franchise:** 200 perangkat, 20 frame buatan sendiri, 20.000 voucher, supaya satu franchise tidak bisa
   memenuhi database yang dipakai bersama.
 - **Langganan:** tiap franchise punya tanggal *berlaku sampai*. Perpanjang dengan tombol **+ 1 bulan / + 3 bulan /
@@ -206,8 +247,8 @@ franchise sebelumnya. Yang diatur di tablet itu sendiri (printer, sesi, teks str
   kode pemasangan dan PIN tablet maupun kunci DOKU, tidak melihat franchise lain, dan tidak punya menu Franchise,
   Pencairan, atau Pengaturan platform. Database yang menolaknya, bukan hanya tombolnya yang disembunyikan. Satu email
   satu peran: superadmin, admin franchise, admin grup, atau keuangan.
-- **Merek platform:** tulisan kecil di layar tamu (misalnya "didukung oleh jepretin") dan baris paling bawah struk
-  (misalnya `@jepretin`) tampil di semua booth dan tidak bisa diubah franchise. Baris di struk bisa kamu matikan untuk
+- **Merek platform:** tulisan kecil di layar tamu (misalnya "didukung oleh Hello Snaply") dan baris paling bawah struk
+  (misalnya `@hellosnaply`) tampil di semua booth dan tidak bisa diubah franchise. Baris di struk bisa kamu matikan untuk
   satu franchise yang memakai mereknya sendiri: **Franchise → Atur → Merek platform di struk**. Bawaannya menyala
   untuk semua; kalau dimatikan, struk, video slideshow, dan versi koran franchise itu tercetak tanpa baris tersebut. Judul, kutipan dan teks struk lainnya
   tetap milik tiap tablet franchise.
@@ -261,7 +302,8 @@ yang perlu dihubungkan sekali lagi (pilih printer lewat tombol **Hubungkan**), k
 
 **Pindah dari versi lama (satu pemilik).** Skema lama tidak bisa dinaikkan dengan menjalankan `schema.sql` saja.
 Jalankan [`supabase/reset.sql`](supabase/reset.sql) dulu, lalu `schema.sql`. `reset.sql` **menghapus semua data
-aplikasi** (akun login tidak), jadi tablet perlu dipasangkan ulang; salin dulu datanya kalau masih diperlukan.
+aplikasi** (akun login dan file di bucket Storage `media` tidak), jadi tablet perlu dipasangkan ulang; salin dulu
+datanya kalau masih diperlukan.
 
 ### Memasangkan tablet
 
@@ -276,7 +318,9 @@ Sesudah terpasang:
   sendiri saat internet kembali; booth tetap bisa dipakai.
 - Perubahan di dashboard sampai ke tablet dalam satu-dua menit, saat layar sambutan (tidak pernah di tengah sesi tamu).
 - Kalau perangkatnya dilepas atau dinonaktifkan di dashboard, booth berhenti menerima tamu baru. Tamu yang sedang di
-  tengah sesi tetap bisa menyelesaikannya, dan transaksinya terkirim setelah tablet dipasangkan lagi.
+  tengah sesi tetap bisa menyelesaikannya, dan transaksinya terkirim setelah tablet dipasangkan lagi. Begitu tidak ada
+  tamu, tablet melupakan pengaturan franchise-nya (nama, warna, layar sambutan, harga, frame) dan menampilkan booth
+  polos; pengaturan tablet itu sendiri (printer, kamera, PIN, teks struk) tetap.
 - **Voucher** diperiksa ke server supaya satu kode tidak bisa dipakai di dua tablet. Karena itu voucher **butuh
   internet**; QRIS dan tunai tidak. Voucher hanya berlaku di tablet franchise yang membuatnya.
 - Satu kode perangkat untuk satu tablet. Memasangkan tablet lain dengan kode yang sama melepas tablet sebelumnya, dan
@@ -378,6 +422,12 @@ pemilik platform lewat API key-nya. Fitur ini dijual per franchise, jadi dinyala
   untuk franchise itu (bawaan 300) dan pemakaiannya bulan ini. Kartu franchise menampilkan tanda **AI** saat menyala.
 - **Pengaturan platform → Edit foto AI** menampilkan status API key dengan tombol **Periksa API key** (bertanya ke
   Google apakah kuncinya diterima; gratis) dan pemakaian bulan ini di semua franchise.
+- **Contoh gaya untuk tamu** (di kotak yang sama): tiap tombol gaya di halaman unduh menampilkan contohnya. Tekan
+  **Buat … gambar yang belum ada**: AI membuat satu foto contoh berisi orang fiktif, lalu menggambar ulang foto itu
+  dalam tiap gaya, satu per satu (sekitar Rp550 sampai Rp750 per gambar, tidak dihitung di pemakaian franchise).
+  Foto contoh juga bisa diunggah sendiri; **jangan pakai foto tamu**. Hasilnya dikecilkan di browser lalu disimpan di
+  bucket publik `media` (Supabase Storage, folder `ai-styles/`); selama belum ada contohnya, tombol gaya tampil
+  sebagai tombol teks seperti sebelumnya.
 - **API key:** Supabase → **Edge Functions → Secrets** → tambah `GEMINI_API_KEY` (dari Google AI Studio, proyek yang
   billing-nya aktif: keluaran gambar tidak punya kuota gratis). Kuncinya hanya dibaca fungsi `share-ai`; ia tidak
   pernah dikirim ke browser atau tablet. Dua pengaturan lain boleh ditambah di tempat yang sama:
@@ -647,7 +697,12 @@ setelah 3 hari).
 Satu foto baru dikirim ke layanan AI Google saat tamu sendiri menekan **Buat versi AI** di halaman unduh, dan halaman
 itu mengatakannya di dekat tombolnya. Pada pemakaian API berbayar, Google menyatakan tidak memakai kiriman untuk
 melatih modelnya, tetapi menyimpan log sementara untuk mendeteksi penyalahgunaan; semua hasilnya diberi watermark tak
-terlihat (SynthID).
+terlihat (SynthID). Contoh gaya yang dilihat semua tamu dibuat dari foto contoh milik pemilik platform, tidak pernah
+dari foto tamu.
+
+Bucket `media` di Supabase Storage bersifat publik: siapa pun yang tahu alamat filenya bisa membukanya. Isinya hanya
+latar layar sambutan franchise dan contoh gaya AI (beserta foto contohnya), dengan nama file acak; foto tamu tidak
+pernah disimpan di sana.
 
 ## Untuk pengembangan
 

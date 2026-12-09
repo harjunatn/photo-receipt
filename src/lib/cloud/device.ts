@@ -2,6 +2,7 @@ import type { PayMethod } from '../log';
 import type { StatRow } from '../../dashboard/stats';
 import { printer } from '../printer/manager';
 import { settingsStore } from '../settings';
+import { forgetWelcomeFile } from '../welcome';
 import { createPersistedStore, createStore } from '../store';
 import { applyDeviceSettings, applyRemote, cloudConfigured, completePlatform, deviceSettingsOf, forNewPairing, SUPABASE_KEY, SUPABASE_URL, type Subscription } from './shared';
 
@@ -59,7 +60,11 @@ export const settingsBackupStore = createPersistedStore<{ json: string; at: numb
 const MAX_QUEUED = 5000;
 const BATCH = 100;
 const SYNC_EVERY_MS = 60_000;
-const VERSION_KEY = 'booth.outlet-version.v1';
+// Which of the dashboard's settings this tablet already has, as the server counts them. v2 since franchises arrange
+// the welcome screen: a tablet that synced on an older version of the app kept the count but not the arrangement,
+// so every tablet asks for the settings once more.
+const VERSION_KEY = 'booth.outlet-version.v2';
+const OLD_VERSION_KEY = 'booth.outlet-version.v1';
 
 async function rpc<T>(name: string, args: Record<string, unknown>): Promise<T> {
   const response = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${name}`, {
@@ -99,6 +104,11 @@ export async function pairDevice(code: string, pin: string): Promise<PairResult>
     }
     pairingStore.set({ token: result.token, id: result.id, name: result.name ?? '', code: result.code ?? code });
     localStorage.removeItem(VERSION_KEY);
+    // Settings still waiting from a franchise served before are not this one's; this one's are cleared just below,
+    // and so is the welcome file kept for it.
+    pending = null;
+    clearOnIdle = false;
+    void forgetWelcomeFile();
     // A replacement tablet takes over the printer, session and PIN settings of the one before it.
     const restored = typeof result.settings === 'object' && result.settings !== null && !Array.isArray(result.settings);
     // Prices, name and frames of whichever franchise this tablet served before do not carry over; this
@@ -121,6 +131,13 @@ export function unpairDevice(): void {
   settingsBackupStore.set(null);
   subscriptionStore.set(null);
   localStorage.removeItem(VERSION_KEY);
+  // Settings that came from the dashboard and still wait for the booth to be free belong to the franchise just left.
+  pending = null;
+  // What the franchise decided (its line under the name, colour, welcome screen, prices, frames) is its own: a tablet
+  // serving nobody shows the plain booth, as a newly paired one does until its franchise's settings arrive. Like
+  // any change of settings, not under a guest who is still using the booth (the device was removed meanwhile).
+  clearOnIdle = true;
+  applyPending();
 }
 
 /** Sends this tablet's own settings to its device in the dashboard, when they changed since the last time. */
@@ -129,7 +146,8 @@ async function backUpSettings(token: string): Promise<void> {
   if (settingsBackupStore.get()?.json === json) return;
   try {
     const result = await rpc<{ ok?: boolean; error?: string }>('device_save_settings', { p_token: token, p_settings: JSON.parse(json) });
-    if (result.ok) settingsBackupStore.set({ json, at: Date.now() });
+    // Only for the pairing it was sent for: staff may have let go of the tablet, or paired it again, meanwhile.
+    if (result.ok && pairingStore.get()?.token === token) settingsBackupStore.set({ json, at: Date.now() });
   } catch {
     // Tried again on the next sync; the booth works the same without the copy.
   }
@@ -181,17 +199,32 @@ async function sweepQris(token: string): Promise<void> {
   }
 }
 
-// Settings from the dashboard wait here while a guest is using the booth.
-let pending: { outlet?: unknown; platform?: unknown; frames: unknown; version: string } | null = null;
+// Settings from the dashboard wait here while a guest is using the booth. `version` names the outlet that came with
+// them; null when none came (the tablet's own was current), so that applying them keeps whatever the tablet holds.
+let pending: { outlet?: unknown; platform?: unknown; frames: unknown; version: string | null } | null = null;
+// The tablet serves no franchise (any more): the settings of the one before are cleared once the booth is free.
+let clearOnIdle = false;
 let idle = true;
 let running = false;
+// How many times the tablet asked for the dashboard's settings again (refetchSettings); each sync notes the count its
+// question to the server already covered.
+let refetches = 0;
 
 function applyPending(): void {
-  if (!pending || !idle) return;
+  if (!idle) return;
+  if (clearOnIdle) {
+    clearOnIdle = false;
+    const before = settingsStore.get();
+    const cleared = forNewPairing(before);
+    if (JSON.stringify(cleared) !== JSON.stringify(before)) settingsStore.replace(cleared);
+    void forgetWelcomeFile();
+  }
+  if (!pending) return;
   const before = settingsStore.get();
   const after = applyRemote(before, pending.outlet, pending.frames, pending.platform);
   if (JSON.stringify(after) !== JSON.stringify(before)) settingsStore.replace(after);
-  localStorage.setItem(VERSION_KEY, pending.version);
+  // Without an outlet, an answer never brings back a version the tablet let go of meanwhile (refetchSettings).
+  if (pending.version !== null) localStorage.setItem(VERSION_KEY, pending.version);
   pending = null;
 }
 
@@ -203,6 +236,7 @@ export function setBoothIdle(next: boolean): void {
 
 /** Makes the next sync fetch the dashboard's settings again, e.g. after they were edited on the tablet. */
 export function refetchSettings(): void {
+  refetches += 1;
   localStorage.removeItem(VERSION_KEY);
   void syncNow();
 }
@@ -224,28 +258,38 @@ interface SyncResult {
 export async function syncNow(): Promise<boolean> {
   const pairing = pairingStore.get();
   if (!cloudConfigured || !pairing || running) return false;
+  // Staff may let go of the tablet, or pair it again, while an answer is on its way: an answer for a pairing that is
+  // gone changes nothing on the tablet (it would pair it again, or bring back the settings just cleared).
+  const current = () => pairingStore.get()?.token === pairing.token;
+  // The asks for the settings again that this sync's question covers: those made before it was sent.
+  let covered = refetches;
   running = true;
   try {
     for (;;) {
       const batch = outboxStore.get().slice(0, BATCH);
       if (batch.length === 0) break;
       const pushed = await rpc<{ ok?: boolean; error?: string }>('device_push', { p_token: pairing.token, p_rows: batch });
+      if (pushed.ok) {
+        // Sessions may have finished while the batch was on its way; only the sent ones leave the queue.
+        const sent = new Set(batch.map((tx) => tx.id));
+        outboxStore.set(outboxStore.get().filter((tx) => !sent.has(tx.id)));
+      }
+      if (!current()) return false;
       if (pushed.error === 'unpaired') {
         revoked();
         return false;
       }
       if (!pushed.ok) throw new Error('Server menolak kiriman transaksi.');
-      // Sessions may have finished while the batch was on its way; only the sent ones leave the queue.
-      const sent = new Set(batch.map((tx) => tx.id));
-      outboxStore.set(outboxStore.get().filter((tx) => !sent.has(tx.id)));
     }
 
     const state = printer.state.get();
+    covered = refetches;
     const result = await rpc<SyncResult>('device_sync', {
       p_token: pairing.token,
       p_status: { printer: state.status, transport: state.kind, queued: outboxStore.get().length },
       p_known: localStorage.getItem(VERSION_KEY),
     });
+    if (!current()) return false;
     if (result.error === 'unpaired') {
       revoked();
       return false;
@@ -268,7 +312,7 @@ export async function syncNow(): Promise<boolean> {
       outlet: 'outlet' in result ? result.outlet : pending?.outlet,
       platform: 'platform' in result ? result.platform : pending?.platform,
       frames: result.frames,
-      version: result.outlet_version ?? '',
+      version: 'outlet' in result ? (result.outlet_version ?? '') : (pending?.version ?? null),
     };
     applyPending();
     syncState.set({ lastOk: Date.now(), error: '', revoked: false });
@@ -286,6 +330,11 @@ export async function syncNow(): Promise<boolean> {
     return false;
   } finally {
     running = false;
+    // Paired again while this one ran, or asked to fetch the settings again once this one had asked the server
+    // (staff leaving their screen, refetchSettings): the sync that asked for was skipped, so it runs now, unless the
+    // settings came with this one's answer after all.
+    const refetchMissed = refetches !== covered && localStorage.getItem(VERSION_KEY) === null;
+    if (pairingStore.get() && (!current() || refetchMissed)) void syncNow();
   }
 }
 
@@ -307,6 +356,13 @@ async function refreshPublicPlatform(): Promise<void> {
 /** Keeps this tablet in step with the dashboard for as long as the page is open. */
 export function startCloudSync(): void {
   if (!cloudConfigured) return;
+  localStorage.removeItem(OLD_VERSION_KEY);
+  // A tablet that serves no franchise shows the plain booth, also when it was let go of and closed before the booth
+  // was free again, or let go of under an older version of the app.
+  if (!pairingStore.get()) {
+    clearOnIdle = true;
+    applyPending();
+  }
   void refreshPublicPlatform();
   // Once per start, also QRs left open by an earlier run of the booth.
   sweepOnStart = true;

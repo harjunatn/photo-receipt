@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { fromBase64, handleShareAi, readAiEnv, toBase64, type AiEnv } from '../supabase/functions/_shared/ai.ts';
 import { handleShareGet } from '../supabase/functions/_shared/share.ts';
-import { AI_STYLES, promptFor } from '../supabase/functions/_shared/styles.ts';
+import { AI_STYLES, promptFor, SAMPLE_PROMPT } from '../supabase/functions/_shared/styles.ts';
 
 const VALUES: Record<string, string> = {
   SUPABASE_URL: 'https://proyek.supabase.co',
@@ -192,6 +192,64 @@ describe('share-ai', () => {
     expect(empty.calls.some((call) => call.url.includes('googleapis.com'))).toBe(false);
   });
 
+  it('lets only the platform owner draw style examples, from a made-up photo or the one sent, and keeps nothing', async () => {
+    const example = (w: ReturnType<typeof world>, bearer: string, input: Record<string, unknown> = {}, settings = env()) =>
+      handleShareAi({ action: 'example', ...input }, bearer, settings, w.fetchFn, now);
+    const google = (w: ReturnType<typeof world>) => w.calls.filter((call) => call.url.includes('googleapis.com'));
+
+    // Not signed in (a guest's page has only the public key), or not the platform owner: Google is never asked.
+    const guest = world();
+    expect((await example(guest, 'kunci-publik')).status).toBe(401);
+    const admin = world({ superadmin: false });
+    expect((await example(admin, 'token-pemilik')).body).toEqual({ error: 'forbidden' });
+    expect([...google(guest), ...google(admin)]).toHaveLength(0);
+
+    // The made-up photo: from words alone, no picture sent.
+    const sample = world();
+    expect((await example(sample, 'token-pemilik')).body).toEqual({ ok: true, type: 'image/jpeg', image: toBase64(DRAWING) });
+    expect((google(sample)[0].body as { input: unknown[] }).input).toEqual([{ type: 'text', text: SAMPLE_PROMPT }]);
+    // Nothing is kept here, and nothing counts against a franchise.
+    expect(sample.stored.size).toBe(0);
+    expect(sample.calls.some((call) => call.url.includes('share_ai'))).toBe(false);
+
+    // A style: the photo sent, told exactly what a guest's photo is told.
+    const styled = world();
+    expect((await example(styled, 'token-pemilik', { style: 'komik', photo: toBase64(PHOTO), type: 'image/jpeg' })).body).toEqual({ ok: true, type: 'image/jpeg', image: toBase64(DRAWING) });
+    expect((google(styled)[0].body as { input: unknown[] }).input).toEqual([
+      { type: 'text', text: promptFor(AI_STYLES.find((style) => style.id === 'komik')!) },
+      { type: 'image', mime_type: 'image/jpeg', data: toBase64(PHOTO) },
+    ]);
+    expect(styled.stored.size).toBe(0);
+
+    // Nothing to draw from: a style not on the list, no photo, a file that is no picture, one far too big.
+    for (const input of [
+      { style: 'gaya-lain' },
+      { style: 'komik' },
+      { style: 'komik', photo: toBase64(PHOTO), type: 'text/html' },
+      { style: 'komik', photo: 'bukan base64!', type: 'image/jpeg' },
+      { style: 'komik', photo: 'A'.repeat(6_000_004), type: 'image/jpeg' },
+    ]) {
+      const w = world();
+      expect((await example(w, 'token-pemilik', input)).body, JSON.stringify(input).slice(0, 60)).toEqual({ error: 'bad-request' });
+      expect(google(w)).toHaveLength(0);
+    }
+
+    const noKey = world();
+    expect((await example(noKey, 'token-pemilik', {}, env({ GEMINI_API_KEY: '' }))).body).toEqual({ error: 'no-key' });
+    expect(google(noKey)).toHaveLength(0);
+    const refused = world({
+      interactions: () => new Response(JSON.stringify({ steps: [] }), { status: 200 }),
+      generate: () => new Response(JSON.stringify({ candidates: [{ finishReason: 'IMAGE_SAFETY' }] }), { status: 200 }),
+    });
+    expect((await example(refused, 'token-pemilik')).body).toEqual({ error: 'refused' });
+
+    // The settings page reads the list of styles from here; what the AI is told does not leave the server.
+    const list = await handleShareAi({ action: 'example-styles' }, 'token-pemilik', env(), world().fetchFn, now);
+    expect(list.body).toEqual({ styles: AI_STYLES.map(({ id, label }) => ({ id, label })) });
+    expect(JSON.stringify(list.body)).not.toContain('Redraw');
+    expect((await handleShareAi({ action: 'example-styles' }, '', env(), world().fetchFn, now)).status).toBe(401);
+  });
+
   it('reads the model and size from the settings, with safe defaults', () => {
     expect(env({ GEMINI_IMAGE_MODEL: 'gemini-3-pro-image', GEMINI_IMAGE_SIZE: '2k' })).toMatchObject({ model: 'gemini-3-pro-image', imageSize: '2K' });
     expect(env({ GEMINI_IMAGE_SIZE: 'raksasa' }).imageSize).toBe('1K');
@@ -206,11 +264,12 @@ describe('share-ai', () => {
 describe('share-get with the AI edit', () => {
   const file = (key: string, extra: Record<string, unknown> = {}) => ({ key, size: 10, type: 'image/jpeg', ...extra });
   /** `ai` is what the database says of the session: whether its franchise has the feature, failed tries, one in progress. */
-  const lookup = (ai: unknown, files: Record<string, unknown>) => {
+  const lookup = (ai: unknown, files: Record<string, unknown>, examples?: unknown) => {
     const fetchFn = async (): Promise<Response> =>
       new Response(
         JSON.stringify({
           platform: { name: 'jepretin', watermark: 'didukung oleh jepretin' },
+          ...(examples === undefined ? {} : { ai_examples: examples }),
           shares: [{ code: CODE, files, ai, created_at: NOW.toISOString(), expires_at: new Date(NOW.getTime() + 86_400_000).toISOString(), device_name: 'Booth', brand: { title: 'Hello Snaply' } }],
         }),
         { status: 200 },
@@ -225,6 +284,22 @@ describe('share-get with the AI edit', () => {
     // What the AI is told stays on the server.
     expect(JSON.stringify(share)).not.toContain('Redraw');
     expect(new URL(share.files.p2.view).pathname).toBe(`/hello-snaply-hasil/s/${CODE}/p2.jpg`);
+  });
+
+  it("shows each style with the platform owner's example picture, where it has a usable one", async () => {
+    const anime = 'https://proyek.supabase.co/storage/v1/object/public/media/ai-styles/anime-0b6c.webp';
+    const share = await lookup({ on: true, failed: 0, busy: false }, SESSION, {
+      anime,
+      kartun: 'http://contoh.id/kartun.webp',
+      komik: 'javascript:alert(1)',
+      'cat-air': 'https://contoh.id/cat air.webp" onerror="x',
+      karikatur: 42,
+      'gaya-lain': 'https://contoh.id/lain.webp',
+    });
+    expect(share.ai.styles).toEqual(AI_STYLES.map(({ id, label }) => (id === 'anime' ? { id, label, example: anime } : { id, label })));
+    expect(share.ai.styles.filter((style: { example?: string }) => style.example)).toHaveLength(1);
+    // A database from before the examples says nothing of them.
+    expect((await lookup({ on: true, failed: 0, busy: false }, SESSION, null)).ai.styles.some((style: { example?: string }) => style.example)).toBe(false);
   });
 
   it('offers nothing to a franchise without the feature, or when the session has no plain photos', async () => {

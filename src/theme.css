@@ -226,6 +226,12 @@ html.booth .ribbon.tall {
   display: none;
 }
 
+/* With the words on the right, the band comes down the left side. */
+html.booth .ribbon.mirror {
+  right: auto;
+  left: 0;
+}
+
 html.booth .ribbon use {
   fill: none;
   stroke: var(--blue);
@@ -263,6 +269,97 @@ html.booth .corner {
   padding: 4px 4px 4px 14px;
   border-radius: 999px;
   background: var(--page);
+}
+
+/* ---------- Welcome, as the franchise arranged it ---------- */
+
+/* A picture, GIF or video fills the screen behind everything; a veil over it keeps the words readable. */
+html.booth .attract-media,
+html.booth .attract-veil {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+html.booth .attract-media {
+  object-fit: cover;
+}
+
+/* Light words belong on a dark background: the canvas darkens too, until a picture or colour covers it. */
+html.booth .attract.ink-light {
+  --ink: #fff;
+  --body: rgb(255 255 255 / 0.88);
+  --ink-2: rgb(255 255 255 / 0.76);
+  background: #14161c;
+  color: var(--ink);
+}
+
+/* The printer and staff corner keeps its own light pill and dark words on any background. */
+html.booth .attract.ink-light .corner {
+  --ink: #1c212d;
+  --ink-2: #6a6e79;
+  color: var(--ink-2);
+}
+
+html.booth:has(.attract.ink-light) .platform-mark {
+  color: #fff;
+}
+
+/* Across: on the left (as the theme has it), in the middle, or on the right with the prints moving left. */
+html.booth .attract.welcome-center .attract-copy {
+  align-items: center;
+  padding-left: 0;
+  text-align: center;
+}
+
+html.booth .attract.welcome-right .attract-copy {
+  align-items: flex-end;
+  padding-right: clamp(0px, 3vw, 44px);
+  padding-left: 0;
+  text-align: right;
+}
+
+html.booth .attract.welcome-right:not(.no-prints) {
+  grid-template-columns: 0.9fr 1.1fr;
+}
+
+html.booth .attract.welcome-right .attract-copy {
+  order: 2;
+}
+
+/* Down: at the top, in the middle, or at the bottom, clear of the printer and staff corner. */
+html.booth .attract.welcome-top .attract-copy {
+  align-self: start;
+  padding-top: clamp(8px, 4vmin, 48px);
+}
+
+html.booth .attract.welcome-bottom .attract-copy {
+  align-self: end;
+  padding-bottom: clamp(48px, 8vmin, 84px);
+}
+
+/* Without the prints the words have the whole screen, and sit wherever they were put on it. */
+html.booth .attract.no-prints {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+html.booth .attract.no-prints .attract-copy {
+  max-width: min(100%, 72vw);
+}
+
+html.booth .attract.no-prints.welcome-left .attract-copy {
+  justify-self: start;
+}
+
+html.booth .attract.no-prints.welcome-center .attract-copy {
+  justify-self: center;
+}
+
+html.booth .attract.no-prints.welcome-right .attract-copy {
+  justify-self: end;
 }
 
 /* ---------- Step 1: frames ---------- */
@@ -513,8 +610,36 @@ html.booth .admin input[type='range'] {
   }
 
   /* The prints sit below the title here, and so does the ribbon: the one drawn for an upright screen. */
-  html.booth .ribbon.wide {
+  html.booth .ribbon.wide,
+  html.booth .ribbon.mirror {
     display: none;
+  }
+
+  /* With the prints, the words stay centred above them, as the theme has it, wherever they were put. */
+  html.booth .attract.welcome-right:not(.no-prints) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  html.booth .attract:not(.no-prints) .attract-copy {
+    order: 0;
+    align-self: auto;
+    align-items: center;
+    padding: 0;
+    text-align: center;
+  }
+
+  /* Without them, the words sit wherever they were put on the upright screen too. */
+  html.booth .attract.no-prints {
+    grid-template-rows: minmax(0, 1fr);
+  }
+
+  html.booth .attract.no-prints .attract-copy {
+    max-width: 100%;
+  }
+
+  html.booth .attract.no-prints.welcome-left .attract-copy {
+    align-items: flex-start;
+    text-align: left;
   }
 
   html.booth .ribbon.tall {

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { addDays, appLinks, handoverText } from '../lib/cloud/shared';
 import { formatRupiah } from '../lib/settings';
 import { toast } from '../ui/components';
-import { newTempPassword, type AdminApi, type FranchiseRow, type MemberRow } from './api';
+import { FIRST_PASSWORD, newTempPassword, type AdminApi, type FranchiseRow, type MemberRow } from './api';
 import type { AdminPageProps } from './Dashboard';
 import { GroupAdmins, STATE_LABEL, STATE_TAG } from './Groups';
 import { HandoverDialog, type Handover } from './Handover';
@@ -18,6 +18,7 @@ export function Franchises({ admin, current, open, changed }: AdminPageProps) {
   const [editing, setEditing] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
+  const [firstPassword, setFirstPassword] = useState(FIRST_PASSWORD);
   const [busy, setBusy] = useState(false);
   const [handover, setHandover] = useState<Handover | null>(null);
   const rows = load.data?.franchises ?? [];
@@ -27,13 +28,14 @@ export function Franchises({ admin, current, open, changed }: AdminPageProps) {
     event.preventDefault();
     const wanted = name.trim();
     const adminEmail = email.trim();
+    const password = firstPassword.trim();
     if (!wanted) return;
+    if (adminEmail && password.length < 8) return toast('Password awal minimal 8 karakter.');
     setBusy(true);
     try {
       // A new franchise starts with one month, counted from today.
       const id = await admin.saveFranchise({ id: null, name: wanted, active: true, paid_until: addMonths(today, 1), note: '' });
       if (adminEmail) {
-        const password = newTempPassword();
         try {
           await admin.addMember(id, adminEmail, password);
           setHandover({ email: adminEmail, password });
@@ -45,6 +47,7 @@ export function Franchises({ admin, current, open, changed }: AdminPageProps) {
       }
       setName('');
       setEmail('');
+      setFirstPassword(FIRST_PASSWORD);
       setEditing(id);
       load.reload();
     } catch (cause) {
@@ -93,8 +96,24 @@ export function Franchises({ admin, current, open, changed }: AdminPageProps) {
             <span>Email admin (boleh diisi nanti)</span>
             <input type="email" maxLength={200} value={email} placeholder="budi@contoh.id" onInput={(event) => setEmail(event.currentTarget.value)} />
           </label>
+          <label class="field">
+            <span>Password awal admin</span>
+            <input
+              type="text"
+              class="mono"
+              minLength={8}
+              maxLength={72}
+              autocomplete="off"
+              spellcheck={false}
+              value={firstPassword}
+              onInput={(event) => setFirstPassword(event.currentTarget.value)}
+            />
+          </label>
         </div>
-        <p class="hint">Langganan langsung berjalan satu bulan dari hari ini. Password sementara untuk adminnya dibuatkan dan ditampilkan sekali.</p>
+        <p class="hint">
+          Langganan langsung berjalan satu bulan dari hari ini. Adminnya masuk dengan password awal ini lalu wajib menggantinya saat pertama
+          masuk, jadi serahkan akunnya segera setelah dibuat.
+        </p>
         <div class="row">
           <button class="btn small primary" disabled={busy || !name.trim()}>
             + Tambah franchise

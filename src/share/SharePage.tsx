@@ -20,7 +20,8 @@ interface AiOffer {
   /** One is being drawn at this moment. */
   busy: boolean;
   tries_left: number;
-  styles: { id: string; label: string }[];
+  /** `example`: the platform owner's picture of the style, made from a sample photo. */
+  styles: { id: string; label: string; example?: string }[];
 }
 interface Share {
   code: string;
@@ -227,6 +228,14 @@ export function SharePage() {
   );
 }
 
+/** A style's example picture, or an empty square of the same size when there is none or it does not load. */
+function StyleExample({ address }: { address?: string }) {
+  const [broken, setBroken] = useState(false);
+  useEffect(() => setBroken(false), [address]);
+  if (!address || broken) return <i aria-hidden="true" />;
+  return <img src={address} alt="" loading="lazy" onError={() => setBroken(true)} />;
+}
+
 /**
  * Where the guest asks for the AI version: one of the session's photos, one of
  * the styles on offer, one tap. The photo goes to the server, which decides
@@ -239,6 +248,8 @@ function AiMaker({ code, share, offer, drawing, onChanged }: { code: string; sha
   const [sending, setSending] = useState(false);
   const [problem, setProblem] = useState('');
   const working = sending || drawing;
+  // With an example for any style, every style is a picture tile; otherwise plain buttons, as before there were any.
+  const pictured = offer.styles.some((entry) => entry.example);
 
   const make = async () => {
     if (!style || working) return;
@@ -297,13 +308,25 @@ function AiMaker({ code, share, offer, drawing, onChanged }: { code: string; sha
         ))}
       </div>
       <p class="share-ai-step">2. Pilih gayanya</p>
-      <div class="share-ai-styles">
-        {offer.styles.map((entry) => (
-          <button key={entry.id} type="button" class={`chip ${entry.id === style ? 'on' : ''}`} aria-pressed={entry.id === style} onClick={() => setStyle(entry.id)}>
-            {entry.label}
-          </button>
-        ))}
-      </div>
+      {pictured ? (
+        <div class="share-ai-examples">
+          {offer.styles.map((entry) => (
+            <button key={entry.id} type="button" class={entry.id === style ? 'on' : ''} aria-pressed={entry.id === style} onClick={() => setStyle(entry.id)}>
+              <StyleExample address={entry.example} />
+              <span>{entry.label}</span>
+            </button>
+          ))}
+        </div>
+      ) : (
+        <div class="share-ai-styles">
+          {offer.styles.map((entry) => (
+            <button key={entry.id} type="button" class={`chip ${entry.id === style ? 'on' : ''}`} aria-pressed={entry.id === style} onClick={() => setStyle(entry.id)}>
+              {entry.label}
+            </button>
+          ))}
+        </div>
+      )}
+      {pictured && <p class="hint share-hint">Contoh gaya di atas dibuat dari foto contoh, bukan dari fotomu.</p>}
       {problem && <p class="banner err">{problem}</p>}
       <button class="btn primary share-download" disabled={!style} onClick={() => void make()}>
         Buat versi AI

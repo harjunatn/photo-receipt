@@ -9,6 +9,7 @@ import {
   watchOnly,
   type Account,
   type AdminApi,
+  type AiExamples,
   type BankAccount,
   type CustomFrameRow,
   type Device,
@@ -38,6 +39,42 @@ function seeded(seed: number): () => number {
 
 const MINUTE = 60_000;
 const DAY = 86_400_000;
+
+/** The AI styles as the server lists them (the words the AI is given stay on the server). */
+const DEMO_STYLES = [
+  { id: 'kartun', label: 'Kartun 3D' },
+  { id: 'anime', label: 'Anime' },
+  { id: 'komik', label: 'Komik' },
+  { id: 'cat-air', label: 'Cat air' },
+  { id: 'karikatur', label: 'Karikatur' },
+];
+
+/** A picture standing in for what the AI would draw, named after it: the example never calls the AI. */
+async function standInPicture(name: string): Promise<Blob> {
+  const canvas = document.createElement('canvas');
+  canvas.width = 640;
+  canvas.height = 480;
+  const context = canvas.getContext('2d')!;
+  // A colour of its own for each name, so the pictures can be told apart.
+  const hue = [...name].reduce((sum, letter) => sum + letter.charCodeAt(0) * 7, 0) % 360;
+  const fill = context.createLinearGradient(0, 0, 640, 480);
+  fill.addColorStop(0, `hsl(${hue} 70% 62%)`);
+  fill.addColorStop(1, `hsl(${(hue + 60) % 360} 70% 38%)`);
+  context.fillStyle = fill;
+  context.fillRect(0, 0, 640, 480);
+  context.fillStyle = 'rgb(255 255 255 / 0.85)';
+  for (const x of [230, 410]) {
+    context.beginPath();
+    context.arc(x, 210, 62, 0, Math.PI * 2);
+    context.fill();
+    context.fillRect(x - 85, 290, 170, 190);
+  }
+  context.fillStyle = '#fff';
+  context.font = '700 40px system-ui, sans-serif';
+  context.textAlign = 'center';
+  context.fillText(name, 320, 70);
+  return await new Promise<Blob>((resolve, reject) => canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('Gambar contoh tidak bisa dibuat.'))), 'image/png'));
+}
 /** The example's admin grup. */
 const GROUP_EMAIL = 'wilayah@contoh.id';
 
@@ -141,6 +178,9 @@ export function createDemo(): {
     finance.some((user) => user.email === email) || groups.some((user) => user.email === email) || [...members.values()].flat().some((member) => member.email === email);
   // Who the example is being looked at as, for the "settled by" of a payout.
   const viewer = () => (location.hash.startsWith('#finance') ? 'keuangan@contoh.id' : 'pemilik@contoh.id');
+
+  // AI style examples: none yet, as on a new platform. The example draws its own stand-ins; nothing goes to the AI.
+  let examples: AiExamples = { sample: '', styles: DEMO_STYLES.map((style) => ({ ...style, example: '' })) };
 
   const admin: AdminApi = {
     demo: true,
@@ -290,6 +330,28 @@ export function createDemo(): {
     async aiStatus(check) {
       const status = { has_key: true, model: 'gemini-nano-banana-2.1', image_size: '1K', storage: true };
       return check ? { ...status, check: { ok: true, message: 'Google menerima API key ini dan mengenal model gemini-nano-banana-2.1.' } } : status;
+    },
+    async aiExamples() {
+      return structuredClone(examples);
+    },
+    async aiDrawExample(style) {
+      // Long enough to see the page wait, as it waits for the AI.
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      return standInPicture(DEMO_STYLES.find((entry) => entry.id === style)?.label ?? 'Foto contoh');
+    },
+    async aiSaveExample(style, picture) {
+      const address = URL.createObjectURL(picture);
+      examples =
+        style === 'sample'
+          ? { ...examples, sample: address }
+          : { ...examples, styles: examples.styles.map((entry) => (entry.id === style ? { ...entry, example: address } : entry)) };
+      return address;
+    },
+    async aiClearExample(style) {
+      examples =
+        style === 'sample'
+          ? { ...examples, sample: '' }
+          : { ...examples, styles: examples.styles.map((entry) => (entry.id === style ? { ...entry, example: '' } : entry)) };
     },
     async aiUsage() {
       const used = franchises.filter((franchise) => franchise.ai.month > 0);
@@ -656,6 +718,13 @@ function createDemoApi(
     },
     async saveOutlet(config) {
       outlet = structuredClone(config);
+    },
+    async uploadWelcomeMedia(file) {
+      // Kept in this browser only, like everything in the example; the address says whether it is a picture or a video.
+      return `${URL.createObjectURL(file)}#${file.type.startsWith('video/') ? 'video' : 'image'}`;
+    },
+    async tidyWelcomeMedia() {
+      // Nothing was uploaded anywhere.
     },
     async walletSummary() {
       const { dokuFee, platformFee, payoutDays } = shared.platform().wallet;

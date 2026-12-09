@@ -24,11 +24,22 @@ const OLD_SCHEMA = (() => {
 const SUPABASE = `
   create role anon; create role authenticated; create role service_role;
   create schema auth;
-  create table auth.users (id uuid primary key, email text, last_sign_in_at timestamptz);
+  -- encrypted_password: the hash Supabase Auth keeps of each password; here any text that changes with the password.
+  create table auth.users (id uuid primary key, email text, last_sign_in_at timestamptz, encrypted_password text);
   create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('test.uid', true), '')::uuid $$;
   grant usage on schema auth, public to anon, authenticated, service_role;
   -- Like Supabase's defaults: new functions are callable by every role unless revoked.
   alter default privileges in schema public grant execute on functions to anon, authenticated, service_role;
+  -- Supabase Storage, as far as the schema uses it: buckets, and files guarded by row-level security.
+  create schema storage;
+  create table storage.buckets (id text primary key, name text not null, public boolean not null default false,
+                                file_size_limit bigint, allowed_mime_types text[]);
+  create table storage.objects (id uuid primary key default gen_random_uuid(), bucket_id text references storage.buckets (id),
+                                name text not null, owner uuid, created_at timestamptz not null default now(), metadata jsonb);
+  alter table storage.objects enable row level security;
+  grant usage on schema storage to anon, authenticated, service_role;
+  grant select, insert, update, delete on storage.objects to anon, authenticated, service_role;
+  grant select on storage.buckets to anon, authenticated, service_role;
 `;
 
 const OWNER = '00000000-0000-0000-0000-00000000000a';
@@ -73,12 +84,19 @@ async function asRole<T>(role: 'anon' | 'service_role', work: () => Promise<T>):
   }
 }
 
+/** What the dashboard does at first sign-in: the account sets a password of its own (Supabase Auth), then says so. */
+async function setOwnPassword(uid: string): Promise<void> {
+  await db.query(`update auth.users set encrypted_password = 'sidik-' || gen_random_uuid() where id = $1`, [uid]);
+  await asUser(uid, () => db.exec('select password_changed()'));
+}
+
 beforeAll(async () => {
   db = new PGlite();
   await db.exec(SUPABASE);
   await db.exec(SCHEMA);
-  await db.exec(`insert into auth.users (id, email) values
-    ('${OWNER}', 'pemilik@contoh.id'), ('${ANI}', 'ani@contoh.id'), ('${BUDI}', 'budi@contoh.id'), ('${STRANGER}', 'asing@contoh.id');`);
+  await db.exec(`insert into auth.users (id, email, encrypted_password) values
+    ('${OWNER}', 'pemilik@contoh.id', 'sidik-pemilik'), ('${ANI}', 'ani@contoh.id', 'sidik-awal-ani'),
+    ('${BUDI}', 'budi@contoh.id', 'sidik-budi'), ('${STRANGER}', 'asing@contoh.id', 'sidik-asing');`);
   // The platform owner signs in first and becomes superadmin; then sets up two franchises with one admin each.
   await asUser(OWNER, async () => {
     expect((await one('select whoami() r')).superadmin).toBe(true);
@@ -89,6 +107,9 @@ beforeAll(async () => {
     expect((await one('select svc_member_add($1, $2, true) r', [ANI, franchiseA])).ok).toBe(true);
     expect((await one('select svc_member_add($1, $2, false) r', [BUDI, franchiseB])).ok).toBe(true);
   });
+  // Ani was given her first password by the platform owner; at her first sign-in she sets her own.
+  await asUser(ANI, async () => expect((await one('select whoami() r')).must_change_password).toBe(true));
+  await setOwnPassword(ANI);
   await asUser(ANI, async () => {
     await db.query(`insert into devices (franchise_id, name) values ($1, 'Tablet Ani')`, [franchiseA]);
     await db.query(`insert into vouchers (franchise_id, code) values ($1, 'FOTO-SAMA1'), ($1, 'FOTO-ANI22')`, [franchiseA]);
@@ -134,7 +155,7 @@ describe('schema', () => {
     await fresh.exec(SUPABASE);
     await fresh.exec(SCHEMA);
     const config = (await fresh.query<{ config: unknown }>('select config from platform')).rows[0].config;
-    expect(config).toEqual({ name: 'jepretin', watermark: 'didukung oleh jepretin', receiptLine: '@jepretin', graceDays: 7 });
+    expect(config).toEqual({ name: 'Hello Snaply', watermark: 'didukung oleh Hello Snaply', receiptLine: '@hellosnaply', graceDays: 7 });
     await fresh.close();
   });
 
@@ -146,7 +167,7 @@ describe('schema', () => {
     await fresh.exec(SCHEMA);
     const tables = await fresh.query<{ tablename: string }>(`select tablename from pg_tables where schemaname = 'public' order by 1`);
     expect(tables.rows.map((row) => row.tablename)).toEqual([
-      'ai_edits', 'devices', 'finance_users', 'frames', 'franchise_secrets', 'franchises', 'group_admins', 'group_franchises', 'members', 'payments', 'payouts', 'platform', 'shares', 'superadmins', 'transactions', 'vouchers', 'wallet_banks',
+      'ai_edits', 'ai_examples', 'devices', 'finance_users', 'frames', 'franchise_secrets', 'franchises', 'group_admins', 'group_franchises', 'members', 'payments', 'payouts', 'platform', 'shares', 'superadmins', 'temp_passwords', 'transactions', 'vouchers', 'wallet_banks',
     ]);
     const left = await fresh.query(`select proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and proname in ('is_owner', 'claim_owner')`);
     expect(left.rows).toHaveLength(0);
@@ -158,18 +179,64 @@ describe('accounts', () => {
   it('makes only the first account superadmin', async () => {
     await asUser(ANI, async () => {
       const me = await one('select whoami() r');
-      expect(me).toMatchObject({ superadmin: false, must_change_password: true, franchise: { id: franchiseA, name: 'Booth Ani' } });
+      expect(me).toMatchObject({ superadmin: false, must_change_password: false, franchise: { id: franchiseA, name: 'Booth Ani' } });
     });
     await asUser(STRANGER, async () => {
       expect(await one('select whoami() r')).toMatchObject({ superadmin: false, franchise: null });
     });
   });
 
-  it('lets an admin clear the "change your password" flag, only for themself', async () => {
-    await asUser(BUDI, () => db.exec('select password_changed()'));
-    expect((await rows('select must_change_password from members where user_id = $1', [ANI]))[0].must_change_password).toBe(true);
-    await asUser(ANI, () => db.exec('select password_changed()'));
-    expect((await rows('select must_change_password from members where user_id = $1', [ANI]))[0].must_change_password).toBe(false);
+  it('keeps an account on a password from the platform owner shut until it sets its own', async () => {
+    const flagged = async () => (await rows('select must_change_password from members where user_id = $1', [ANI]))[0].must_change_password;
+    // The platform owner hands Ani a new password. Until she sets her own, her account opens nothing, wherever it asks.
+    await asRole('service_role', () => db.query('select svc_member_flag($1, true)', [ANI]));
+    await asUser(ANI, async () => {
+      expect(await one('select whoami() r')).toMatchObject({ must_change_password: true, franchise: { id: franchiseA, name: 'Booth Ani' } });
+      expect(await one('select can_access($1) r', [franchiseA])).toBe(false);
+      expect(await one('select can_view($1) r', [franchiseA])).toBe(false);
+      expect(await one('select my_franchise() r')).toBeNull();
+      expect(await one(`select save_outlet($1, '{}') r`, [franchiseA])).toEqual({ error: 'forbidden' });
+      expect(await one('select franchise_status($1) r', [franchiseA])).toEqual({ error: 'forbidden' });
+      for (const table of ['franchises', 'devices', 'vouchers', 'transactions']) expect(await rows(`select 1 from ${table}`), table).toHaveLength(0);
+      // Saying the password was changed, without changing it, opens nothing either.
+      await db.exec('select password_changed()');
+      expect((await one('select whoami() r')).must_change_password).toBe(true);
+    });
+    // The server functions (DOKU keys, accounts) go by the same check.
+    await asRole('service_role', async () => expect(await one('select svc_can_access($1, $2) r', [ANI, franchiseA])).toBe(false));
+    // Nobody else can clear it for her, and nobody reads the kept password hash.
+    await asUser(BUDI, async () => {
+      await db.exec('select password_changed()');
+      await expect(db.query('select * from temp_passwords')).rejects.toThrow(/permission denied/);
+      await expect(db.query(`select remember_temp_password($1, false)`, [ANI])).rejects.toThrow(/permission denied/);
+    });
+    expect(await flagged()).toBe(true);
+    // She sets her own password: her franchise is hers again, and nothing of the old password is kept.
+    await setOwnPassword(ANI);
+    expect(await flagged()).toBe(false);
+    await asUser(ANI, async () => {
+      expect(await one('select can_access($1) r', [franchiseA])).toBe(true);
+      expect(await rows('select name from franchises')).toEqual([{ name: 'Booth Ani' }]);
+      // The dashboard judges the age of files by the database's clock, not by the computer's.
+      expect(await one('select server_now() r')).toBeInstanceOf(Date);
+    });
+
+    // An account handed a password before the kept hash existed (or through an older dashboard) has no row yet:
+    // the schema, run again, records its present password as the one to be replaced.
+    await db.query('update members set must_change_password = true where user_id = $1', [ANI]);
+    await db.query('delete from temp_passwords where user_id = $1', [ANI]);
+    await db.exec(SCHEMA);
+    await asUser(ANI, async () => {
+      await db.exec('select password_changed()');
+      expect(await one('select can_access($1) r', [franchiseA])).toBe(false);
+    });
+    expect(await flagged()).toBe(true);
+    await setOwnPassword(ANI);
+    expect(await flagged()).toBe(false);
+    // Run again, it records nothing for an account that no longer has to change its password.
+    await db.exec(SCHEMA);
+    expect(await rows('select 1 from temp_passwords where user_id = $1', [ANI])).toHaveLength(0);
+    expect(await rows('select 1 from temp_passwords where user_id = $1', [ANI])).toHaveLength(0);
   });
 
   it('keeps one account to one franchise', async () => {
@@ -280,10 +347,10 @@ describe('one franchise cannot reach another', () => {
 
   it('gives someone holding only the public key nothing but the tablet functions', async () => {
     await asRole('anon', async () => {
-      for (const table of ['franchises', 'devices', 'transactions', 'vouchers', 'payments', 'shares', 'frames', 'members', 'platform']) {
+      for (const table of ['franchises', 'devices', 'transactions', 'vouchers', 'payments', 'shares', 'frames', 'members', 'platform', 'ai_examples', 'temp_passwords']) {
         await expect(db.query(`select * from ${table}`)).rejects.toThrow(/permission denied/);
       }
-      for (const call of ['whoami()', 'admin_franchises()', `save_outlet('${franchiseA}', '{}')`, `svc_is_superadmin('${OWNER}')`, `svc_franchise_delete('${franchiseA}')`, `share_lookup(array['x'])`, `token_hash('x')`]) {
+      for (const call of ['whoami()', 'admin_franchises()', `save_outlet('${franchiseA}', '{}')`, `svc_is_superadmin('${OWNER}')`, `svc_franchise_delete('${franchiseA}')`, `share_lookup(array['x'])`, `token_hash('x')`, `admin_ai_example_set('anime', null)`, `media_can_change('ai-styles/x.webp')`, `media_can_add('ai-styles/x.webp')`, `remember_temp_password('${ANI}', false)`, 'password_changed()', 'server_now()']) {
         await expect(db.query(`select ${call}`)).rejects.toThrow(/permission denied/);
       }
       expect(await one(`select device_sync('salah') r`)).toEqual({ error: 'unpaired' });
@@ -740,7 +807,7 @@ describe('tablets', () => {
   });
 
   it('let finance staff see and settle payout requests, and nothing else of any franchise', async () => {
-    await db.query(`insert into auth.users (id, email) values ($1, 'fina@contoh.id')`, [FINA]);
+    await db.query(`insert into auth.users (id, email, encrypted_password) values ($1, 'fina@contoh.id', 'sidik-awal-fina')`, [FINA]);
     // One account, one role: a superadmin or a franchise admin is never also finance staff, nor the other way round.
     await asRole('service_role', async () => {
       expect((await one('select svc_finance_add($1, true) r', [OWNER])).error).toBe('taken');
@@ -764,9 +831,14 @@ describe('tablets', () => {
     });
 
     let requestId = '';
+    // On the password the platform owner made, not even the payouts open.
     await asUser(FINA, async () => {
       expect(await one('select whoami() r')).toMatchObject({ superadmin: false, finance: true, must_change_password: true, franchise: null });
-      await db.exec('select password_changed()');
+      expect(await one('select is_finance() r')).toBe(false);
+      expect(await one('select admin_payouts() r')).toEqual({ error: 'forbidden' });
+    });
+    await setOwnPassword(FINA);
+    await asUser(FINA, async () => {
       expect((await one('select whoami() r')).must_change_password).toBe(false);
 
       // What the job needs: the open request with where to send it, and each wallet's balance.
@@ -835,7 +907,7 @@ describe('tablets', () => {
   });
 
   it('let an admin grup watch the franchises picked for it, change nothing there, and see nothing of the others', async () => {
-    await db.query(`insert into auth.users (id, email) values ($1, 'gina@contoh.id')`, [GINA]);
+    await db.query(`insert into auth.users (id, email, encrypted_password) values ($1, 'gina@contoh.id', 'sidik-awal-gina')`, [GINA]);
     // One account, one role: not a superadmin, a franchise admin or finance staff as well, nor the other way round.
     await asRole('service_role', async () => {
       expect((await one('select svc_group_add($1, true) r', [OWNER])).error).toBe('taken');
@@ -853,7 +925,9 @@ describe('tablets', () => {
     // Nothing was picked for her yet: she is signed in, and empty-handed. She cannot pick for herself.
     await asUser(GINA, async () => {
       expect(await one('select whoami() r')).toMatchObject({ superadmin: false, finance: false, group: true, must_change_password: true, franchise: null });
-      await db.exec('select password_changed()');
+    });
+    await setOwnPassword(GINA);
+    await asUser(GINA, async () => {
       expect((await one('select whoami() r')).must_change_password).toBe(false);
       expect((await one('select group_overview() r')).franchises).toEqual([]);
       expect(await rows('select id from franchises')).toHaveLength(0);
@@ -873,6 +947,16 @@ describe('tablets', () => {
       expect(await one('select admin_group_set($1, $2) r', [GINA, [franchiseA, '00000000-0000-0000-0000-0000000000ff']])).toEqual({ ok: true, count: 1 });
       expect((await one('select admin_groups() r')).users).toMatchObject([{ user_id: GINA, email: 'gina@contoh.id', must_change_password: false, franchises: [franchiseA] }]);
     });
+    // Handed a new password by the platform owner, she sees nothing of it until she sets her own again.
+    await asRole('service_role', () => db.query('select svc_group_flag($1, true)', [GINA]));
+    await asUser(GINA, async () => {
+      expect(await one('select can_view($1) r', [franchiseA])).toBe(false);
+      expect(await one('select my_group() r')).toEqual([]);
+      expect(await one('select group_overview() r')).toEqual({ error: 'forbidden' });
+      expect(await rows('select 1 from franchises')).toHaveLength(0);
+      expect(await one('select franchise_status($1) r', [franchiseA])).toEqual({ error: 'forbidden' });
+    });
+    await setOwnPassword(GINA);
     const paid = await asRole('service_role', () => one(`select payment_begin($1, 'satu') r`, [tokenA]));
     await asRole('service_role', () => db.query(`select payment_settle($1, 'paid', '{}'::jsonb)`, [paid.id]));
     const vouchersBefore = (await rows('select count(*)::int as n from vouchers where franchise_id = $1', [franchiseA]))[0].n;
@@ -988,6 +1072,140 @@ describe('tablets', () => {
     expect((await rows('select ai_enabled from franchises where id = $1', [franchiseB]))[0].ai_enabled).toBe(false);
     expect((await rows('select ai_enabled from franchises where id = $1', [franchiseA]))[0].ai_enabled).toBe(true);
     await db.query('update franchises set ai_enabled = false, ai_monthly_limit = 300');
+  });
+});
+
+describe('public files', () => {
+  const EXAMPLE = 'https://contoh.supabase.co/storage/v1/object/public/media/ai-styles/anime-1.webp';
+  const put = (name: string, bucket = 'media') => db.query('insert into storage.objects (bucket_id, name) values ($1, $2)', [bucket, name]);
+  const names = async () => (await rows('select name from storage.objects order by name')).map((row) => row.name);
+
+  it('keep welcome screens and AI examples in one public bucket, with a size and type limit', async () => {
+    const [bucket] = await rows(`select public, file_size_limit::int as size, allowed_mime_types from storage.buckets where id = 'media'`);
+    expect(bucket).toEqual({ public: true, size: 30 * 1024 * 1024, allowed_mime_types: ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'video/mp4', 'video/webm'] });
+    // Running the schema again keeps the one bucket.
+    await db.exec(SCHEMA);
+    expect(await rows(`select id from storage.buckets`)).toEqual([{ id: 'media' }]);
+  });
+
+  it('let a franchise change only its own welcome screen files, and only the platform owner the AI examples', async () => {
+    await db.exec(`insert into storage.buckets (id, name) values ('lain', 'lain') on conflict do nothing`);
+    await asUser(OWNER, async () => {
+      await put(`welcome/${franchiseB}/budi.jpg`);
+      await put('ai-styles/anime-1.webp');
+    });
+    await asUser(ANI, async () => {
+      await put(`welcome/${franchiseA}/ani.jpg`);
+      for (const name of [`welcome/${franchiseB}/ani.jpg`, 'ai-styles/anime-2.webp', 'welcome/bukan-franchise/ani.jpg', `welcome/${franchiseA}/folder/ani.jpg`, `welcome/${franchiseA}/`, `welcome/${franchiseA}/.ani`, 'lain/ani.jpg']) {
+        await expect(put(name), name).rejects.toThrow(/row-level security/);
+      }
+      await expect(put(`welcome/${franchiseA}/ani.jpg`, 'lain')).rejects.toThrow(/row-level security/);
+      // She sees, renames and removes her own files only.
+      expect(await names()).toEqual([`welcome/${franchiseA}/ani.jpg`]);
+      expect((await db.query(`update storage.objects set name = name || '.x'`)).affectedRows).toBe(1);
+      expect((await db.query(`update storage.objects set name = 'ai-styles/curian.jpg'`).catch((error: Error) => error)) instanceof Error).toBe(true);
+      expect((await db.query('delete from storage.objects')).affectedRows).toBe(1);
+    });
+    await asUser(BUDI, async () => {
+      expect(await names()).toEqual([`welcome/${franchiseB}/budi.jpg`]);
+    });
+    // An admin still on the password the platform owner made changes nothing.
+    await asRole('service_role', () => db.query('select svc_member_flag($1, true)', [BUDI]));
+    await asUser(BUDI, async () => {
+      await expect(put(`welcome/${franchiseB}/budi-2.jpg`)).rejects.toThrow(/row-level security/);
+      expect(await names()).toEqual([]);
+    });
+    await setOwnPassword(BUDI);
+    // Watching a franchise, or settling payouts, is not changing it.
+    await db.query(`insert into auth.users (id, email, encrypted_password) values ($1, 'gina@contoh.id', 'sidik-gina'), ($2, 'fina@contoh.id', 'sidik-fina')`, [GINA, FINA]);
+    await asRole('service_role', async () => {
+      expect((await one('select svc_group_add($1, false) r', [GINA])).ok).toBe(true);
+      expect((await one('select svc_finance_add($1, false) r', [FINA])).ok).toBe(true);
+    });
+    await asUser(OWNER, async () => expect((await one('select admin_group_set($1, $2) r', [GINA, [franchiseA, franchiseB]])).count).toBe(2));
+    await asUser(GINA, async () => expect(await one('select can_view($1) r', [franchiseB])).toBe(true));
+    for (const watcher of [GINA, FINA]) {
+      await asUser(watcher, async () => {
+        await expect(put(`welcome/${franchiseA}/lihat.jpg`)).rejects.toThrow(/row-level security/);
+        expect(await names()).toEqual([]);
+        expect((await db.query('delete from storage.objects')).affectedRows).toBe(0);
+        expect((await db.query(`update storage.objects set name = name || '.x'`)).affectedRows).toBe(0);
+      });
+    }
+    await asRole('service_role', async () => {
+      await db.query('select svc_group_remove($1)', [GINA]);
+      await db.query('select svc_finance_remove($1)', [FINA]);
+    });
+    await db.query('delete from auth.users where id = any($1)', [[GINA, FINA]]);
+    await asRole('anon', async () => {
+      await expect(put(`welcome/${franchiseA}/x.jpg`)).rejects.toThrow(/row-level security/);
+      expect(await names()).toEqual([]);
+      expect((await db.query('delete from storage.objects')).affectedRows).toBe(0);
+    });
+    await asUser(OWNER, async () => {
+      expect(await names()).toEqual(['ai-styles/anime-1.webp', `welcome/${franchiseB}/budi.jpg`]);
+      expect((await db.query('delete from storage.objects')).affectedRows).toBe(2);
+    });
+    await db.exec(`delete from storage.buckets where id = 'lain'`);
+  });
+
+  it('let one franchise keep only a few welcome screen files at a time', async () => {
+    await asUser(ANI, async () => {
+      for (let i = 0; i < 8; i++) await put(`welcome/${franchiseA}/${i}.jpg`);
+      await expect(put(`welcome/${franchiseA}/8.jpg`)).rejects.toThrow(/row-level security/);
+      // Removing one that is not used makes room again.
+      await db.query('delete from storage.objects where name = $1', [`welcome/${franchiseA}/0.jpg`]);
+      await put(`welcome/${franchiseA}/8.jpg`);
+    });
+    // Each franchise counts on its own, and the limit holds for the platform owner too.
+    await asUser(BUDI, () => put(`welcome/${franchiseB}/budi.jpg`));
+    await asUser(OWNER, async () => {
+      await expect(put(`welcome/${franchiseA}/pemilik.jpg`)).rejects.toThrow(/row-level security/);
+      await put('ai-styles/anime-9.webp');
+      expect((await db.query('delete from storage.objects')).affectedRows).toBe(10);
+    });
+  });
+
+  it('keep the welcome screen when an older dashboard saves the settings without it', async () => {
+    const [{ config: before }] = await rows('select config from franchises where id = $1', [franchiseB]);
+    const welcome = { background: 'color', color: '#112233' };
+    const saved = async () => (await rows(`select config -> 'welcome' as w from franchises where id = $1`, [franchiseB]))[0].w;
+    await asUser(BUDI, async () => {
+      expect((await one('select save_outlet($1, $2::jsonb) r', [franchiseB, JSON.stringify({ ...before, welcome })])).ok).toBe(true);
+      expect((await one('select save_outlet($1, $2::jsonb) r', [franchiseB, JSON.stringify({ ...before, brand: { title: 'Lama' } })])).ok).toBe(true);
+      expect(await saved()).toEqual(welcome);
+      expect((await rows('select config -> \'brand\' as b from franchises where id = $1', [franchiseB]))[0].b).toEqual({ title: 'Lama' });
+      // The dashboard of this version always sends it, also to go back to the theme.
+      expect((await one('select save_outlet($1, $2::jsonb) r', [franchiseB, JSON.stringify({ ...before, welcome: { background: 'theme' } })])).ok).toBe(true);
+      expect(await saved()).toEqual({ background: 'theme' });
+    });
+    await db.query('update franchises set config = $2::jsonb where id = $1', [franchiseB, JSON.stringify(before)]);
+  });
+
+  it('give guests the AI style examples, never the sample photo they were made from', async () => {
+    await asUser(OWNER, async () => {
+      expect(await one('select admin_ai_example_set($1, $2) r', ['anime', EXAMPLE])).toEqual({ ok: true });
+      expect(await one('select admin_ai_example_set($1, $2) r', ['sample', EXAMPLE.replace('anime-1.webp', 'sample-1.jpg')])).toEqual({ ok: true });
+      for (const [style, url] of [['anime', 'javascript:alert(1)'], ['anime', 'http://contoh.id/a.jpg'], ['Anime!', EXAMPLE], ['anime', `https://${'x'.repeat(600)}`]]) {
+        expect(await one('select admin_ai_example_set($1, $2) r', [style, url]), `${style} ${url.slice(0, 30)}`).toEqual({ error: 'bad-request' });
+      }
+      expect(await rows('select style from ai_examples order by 1')).toEqual([{ style: 'anime' }, { style: 'sample' }]);
+    });
+    await asUser(ANI, async () => {
+      expect(await one(`select admin_ai_example_set('anime', null) r`)).toEqual({ error: 'forbidden' });
+      expect(await rows('select style from ai_examples')).toEqual([]);
+      await expect(db.query(`insert into ai_examples (style, url) values ('komik', $1)`, [EXAMPLE])).rejects.toThrow(/permission denied/);
+    });
+    await asRole('service_role', async () => {
+      expect((await one(`select share_lookup(array['x']) r`)).ai_examples).toEqual({ anime: EXAMPLE });
+    });
+    await asUser(OWNER, async () => {
+      expect(await one(`select admin_ai_example_set('anime', null) r`)).toEqual({ ok: true });
+      expect(await one(`select admin_ai_example_set('sample', null) r`)).toEqual({ ok: true });
+    });
+    await asRole('service_role', async () => {
+      expect((await one(`select share_lookup(array['x']) r`)).ai_examples).toEqual({});
+    });
   });
 });
 

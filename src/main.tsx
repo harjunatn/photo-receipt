@@ -11,13 +11,22 @@ import { keepScreenAwake, persistStorage } from './lib/kiosk';
 import { printer } from './lib/printer/manager';
 import { startCustomFrames } from './lib/receipt/customStore';
 import { registerServiceWorker } from './lib/update';
+import { PREVIEW_ADDRESS } from './lib/welcome';
 
 const root = document.getElementById('app')!;
 
 /** One address serves three apps: the booth, the owner's dashboard, and the guest's download page. */
-type Mode = 'booth' | 'dashboard' | 'share';
+type Mode = 'booth' | 'dashboard' | 'share' | 'preview';
 // "#finance" is the dashboard too: the page finance staff sign in at, where they only get the payouts.
-const modeOf = (hash: string): Mode => (hash.startsWith('#dashboard') || hash.startsWith('#finance') ? 'dashboard' : hash.startsWith('#s/') ? 'share' : 'booth');
+// "?pratinjau=sambutan" is the dashboard's preview of a franchise's welcome screen, shown inside the dashboard.
+const modeOf = (hash: string): Mode =>
+  hash.startsWith('#dashboard') || hash.startsWith('#finance')
+    ? 'dashboard'
+    : hash.startsWith('#s/')
+      ? 'share'
+      : location.search === PREVIEW_ADDRESS
+        ? 'preview'
+        : 'booth';
 const mode = modeOf(location.hash);
 
 window.addEventListener('hashchange', () => {
@@ -54,8 +63,12 @@ if (mode === 'dashboard') {
   // A guest's phone: just the download page, nothing of the booth, and no offline copy of the app.
   document.documentElement.classList.add('dash-page');
   void import('./share/SharePage').then(({ SharePage }) => render(<SharePage />, root));
+} else if (mode === 'preview') {
+  // The booth's look, but none of its work: no printer, no syncing, nothing kept in this browser.
+  document.documentElement.classList.add('booth');
+  void import('./screens/WelcomePreview').then(({ WelcomePreview }) => render(<WelcomePreview />, root));
 } else {
   startBooth();
 }
 
-if (import.meta.env.PROD && mode !== 'share') registerServiceWorker();
+if (import.meta.env.PROD && mode !== 'share' && mode !== 'preview') registerServiceWorker();

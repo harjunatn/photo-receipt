@@ -200,6 +200,19 @@ export function imageExt(type: string): string {
   return type === 'image/png' ? 'png' : type === 'image/webp' ? 'webp' : 'jpg';
 }
 
+/**
+ * The platform owner's example picture for each AI style: public addresses the guest page shows as they are, so
+ * only plain https ones pass.
+ */
+function exampleAddresses(saved: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (typeof saved !== 'object' || saved === null || Array.isArray(saved)) return out;
+  for (const [id, value] of Object.entries(saved)) {
+    if (typeof value === 'string' && value.length <= 600 && /^https:\/\/[^\s"'<>\\]+$/.test(value)) out[id] = value;
+  }
+  return out;
+}
+
 /** A file name for downloads: the outlet's name in plain letters, then the code. */
 function fileName(brand: string, code: string, kind: string, ext: string): string {
   const base = brand.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'foto';
@@ -220,8 +233,11 @@ export async function handleShareGet(input: Record<string, unknown>, env: ShareE
   const codes = [...new Set(asked.map(text).filter((code) => CODE.test(code)))].slice(0, 60);
   if (codes.length === 0) return { status: 200, body: { error: 'bad-request' } };
 
-  const found = await rpc<{ platform?: { name?: unknown; watermark?: unknown } | null; shares?: ShareRow[] }>(env, fetchFn, 'share_lookup', { p_codes: codes });
+  const found = await rpc<{ platform?: { name?: unknown; watermark?: unknown } | null; shares?: ShareRow[]; ai_examples?: unknown }>(env, fetchFn, 'share_lookup', {
+    p_codes: codes,
+  });
   const platform = { name: text(found.platform?.name), watermark: text(found.platform?.watermark) };
+  const examples = exampleAddresses(found.ai_examples);
   const brandOf = (row: ShareRow | undefined) => ({ title: text(row?.brand?.title) || platform.name || 'Foto', accent: text(row?.brand?.accent) || '' });
   const rows = new Map((found.shares ?? []).map((row) => [row.code, row]));
   const brand = brandOf(codes.map((code) => rows.get(code)).find((row) => row !== undefined));
@@ -260,7 +276,7 @@ export async function handleShareGet(input: Record<string, unknown>, env: ShareE
               open: aiOn && plain && !files[AI_KIND],
               busy: row.ai?.busy === true,
               tries_left: Math.max(0, AI_TRIES - (Number(row.ai?.failed) || 0)),
-              styles: AI_STYLES.map((style) => ({ id: style.id, label: style.label })),
+              styles: AI_STYLES.map((style) => ({ id: style.id, label: style.label, ...(examples[style.id] ? { example: examples[style.id] } : {}) })),
             }
           : undefined;
       return {

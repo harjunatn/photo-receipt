@@ -1,4 +1,5 @@
 import { DEFAULT_SETTINGS, mergeSettings, type PackageDef, type Settings } from '../settings';
+import { completeWelcome } from '../welcome';
 
 /** The Supabase project this build talks to. Both values are public by design. */
 export const SUPABASE_URL: string = (import.meta.env?.VITE_SUPABASE_URL ?? '').replace(/\/+$/, '');
@@ -11,6 +12,7 @@ export const cloudConfigured = SUPABASE_URL !== '' && SUPABASE_KEY !== '';
  */
 export interface OutletConfig {
   brand: Settings['brand'];
+  welcome: Settings['welcome'];
   receipt: Pick<Settings['receipt'], 'logo'>;
   packages: PackageDef[];
   payment: Settings['payment'];
@@ -20,6 +22,7 @@ export interface OutletConfig {
 export function outletFromSettings(settings: Settings): OutletConfig {
   return structuredClone({
     brand: settings.brand,
+    welcome: settings.welcome,
     receipt: { logo: settings.receipt.logo },
     packages: settings.packages,
     payment: settings.payment,
@@ -136,11 +139,14 @@ function isPackage(value: unknown): value is PackageDef {
 }
 
 /** Fills the gaps of a saved outlet configuration, e.g. one the owner has never saved. */
-export function completeOutlet(saved: unknown, fallback: OutletConfig): OutletConfig {
+/** `preview`: also keeps a welcome screen file that only this browser has (the dashboard's example before upload). */
+export function completeOutlet(saved: unknown, fallback: OutletConfig, preview = false): OutletConfig {
   const source = isObject(saved) ? saved : {};
   const packages = Array.isArray(source.packages) ? source.packages.filter(isPackage) : [];
   return structuredClone({
     brand: mergeSettings(fallback.brand, source.brand),
+    // Saved before the welcome screen could be arranged: the theme's own look.
+    welcome: completeWelcome(source.welcome, preview),
     receipt: mergeSettings(fallback.receipt, source.receipt),
     packages: packages.length > 0 ? packages : fallback.packages,
     payment: mergeSettings(fallback.payment, source.payment),
@@ -183,6 +189,7 @@ export function forNewPairing(settings: Settings): Settings {
   const outlet = settings.brand.title.trim().toUpperCase();
   if (outlet && settings.receipt.title === outlet) next.receipt.title = fresh.receipt.title;
   next.brand = fresh.brand;
+  next.welcome = fresh.welcome;
   next.packages = fresh.packages;
   next.payment = fresh.payment;
   next.share = fresh.share;
@@ -207,6 +214,8 @@ export function applyRemote(settings: Settings, outlet: unknown, frames: unknown
   }
   if (isObject(outlet)) {
     if (isObject(outlet.brand)) next.brand = mergeSettings(next.brand, outlet.brand);
+    // Always the franchise's latest arrangement, so one switched back to the theme's look is not kept here.
+    next.welcome = completeWelcome(outlet.welcome);
     // The receipt texts are the tablet's own; outlets saved before that still carry them and are ignored.
     if (isObject(outlet.receipt) && typeof outlet.receipt.logo === 'string') next.receipt.logo = outlet.receipt.logo;
     if (isObject(outlet.payment)) next.payment = mergeSettings(next.payment, outlet.payment);

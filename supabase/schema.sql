@@ -37,7 +37,7 @@ insert into public.platform (id) values (1) on conflict (id) do nothing;
 -- Nilai awal, sama dengan bawaan di aplikasi, supaya tablet, dashboard dan halaman unduh tamu memakai
 -- nilai yang sama sebelum superadmin mengubahnya di Pengaturan platform.
 update public.platform
-  set config = '{"name": "jepretin", "watermark": "didukung oleh jepretin", "receiptLine": "@jepretin", "graceDays": 7}'::jsonb
+  set config = '{"name": "Hello Snaply", "watermark": "didukung oleh Hello Snaply", "receiptLine": "@hellosnaply", "graceDays": 7}'::jsonb
   where id = 1 and config = '{}'::jsonb;
 
 drop trigger if exists platform_touch on public.platform;
@@ -75,7 +75,7 @@ alter table public.franchises add column if not exists ai_enabled boolean not nu
 -- (wallet_choose) dan menyetujui biayanya saat itu; superadmin bisa menghentikannya untuk satu franchise
 -- (wallet_blocked), dan franchise yang dihentikan tidak pernah wallet_enabled.
 alter table public.franchises add column if not exists wallet_enabled boolean not null default false;
--- Baris merek platform di bagian paling bawah struk (misalnya "@jepretin"). Menyala untuk semua franchise;
+-- Baris merek platform di bagian paling bawah struk (misalnya "@hellosnaply"). Menyala untuk semua franchise;
 -- superadmin bisa mematikannya untuk franchise yang memakai mereknya sendiri. Tabletnya lalu menerima baris
 -- kosong, sehingga struk, video slideshow, dan versi korannya tercetak tanpa baris itu.
 alter table public.franchises add column if not exists receipt_line boolean not null default true;
@@ -144,6 +144,23 @@ create table if not exists public.group_franchises (
   primary key (user_id, franchise_id)
 );
 create index if not exists group_franchises_franchise on public.group_franchises (franchise_id);
+
+-- Sidik (hash) password yang dibuat superadmin, untuk akun yang wajib menggantinya. Selama tanda itu ada, akun
+-- tidak boleh apa-apa selain mengganti password-nya; password_changed() baru melepasnya kalau password-nya memang
+-- sudah berganti. Penting karena password awal franchise baru bisa sama untuk semua (12345678). Tidak terbaca lewat API.
+create table if not exists public.temp_passwords (
+  user_id uuid primary key references auth.users (id) on delete cascade,
+  hash text,
+  created_at timestamptz not null default now()
+);
+-- Akun yang sudah wajib mengganti password sebelum tabel ini ada (atau ditandai lewat dashboard yang lebih lama):
+-- password-nya sekarang dianggap password buatan superadmin, jadi tandanya juga baru lepas setelah benar-benar diganti.
+insert into public.temp_passwords (user_id, hash)
+select u.id, u.encrypted_password from auth.users u
+where exists (select 1 from public.members m where m.user_id = u.id and m.must_change_password)
+   or exists (select 1 from public.finance_users x where x.user_id = u.id and x.must_change_password)
+   or exists (select 1 from public.group_admins g where g.user_id = u.id and g.must_change_password)
+on conflict (user_id) do nothing;
 
 -- Kunci pembayaran (DOKU) tiap franchise. Hanya Edge Functions yang membaca dan menulisnya.
 create table if not exists public.franchise_secrets (
@@ -354,6 +371,16 @@ create table if not exists public.ai_edits (
 create index if not exists ai_edits_code on public.ai_edits (code);
 create index if not exists ai_edits_franchise on public.ai_edits (franchise_id, created_at desc);
 
+-- Contoh gambar tiap gaya edit foto AI, di tombol gaya halaman unduh tamu. Dibuat pemilik platform di Pengaturan
+-- platform dari satu foto contoh: orang fiktif buatan AI atau foto yang boleh dipakai, tidak pernah foto tamu.
+--   style  id gaya (supabase/functions/_shared/styles.ts), atau 'sample' untuk foto contohnya sendiri
+--   url    alamat publik filenya di bucket Supabase Storage "media"
+create table if not exists public.ai_examples (
+  style text primary key check (style ~ '^[a-z0-9-]{1,40}$'),
+  url text not null check (url ~ '^(https://|http://(localhost|127\.0\.0\.1)[:/])' and length(url) <= 600),
+  updated_at timestamptz not null default now()
+);
+
 -- Frame buatan franchise sendiri: gambar dengan lubang transparan tempat foto.
 create table if not exists public.frames (
   id uuid primary key default gen_random_uuid(),
@@ -415,11 +442,13 @@ as $$
 $$;
 
 -- Akun keuangan: boleh melihat dan menyelesaikan pengajuan pencairan, tidak lebih.
+-- Akun yang masih memakai password buatan superadmin (must_change_password) tidak mendapat apa pun dari fungsi-fungsi
+-- di bawah ini sampai password-nya diganti: whoami() tetap menjawab, supaya dashboard bisa memintanya.
 create or replace function public.is_finance()
 returns boolean
 language sql stable security definer set search_path = public
 as $$
-  select exists (select 1 from finance_users where user_id = auth.uid());
+  select exists (select 1 from finance_users where user_id = auth.uid() and not must_change_password);
 $$;
 
 -- Franchise milik akun yang sedang masuk; kosong untuk superadmin dan akun tak dikenal.
@@ -427,7 +456,7 @@ create or replace function public.my_franchise()
 returns uuid
 language sql stable security definer set search_path = public
 as $$
-  select franchise_id from members where user_id = auth.uid();
+  select franchise_id from members where user_id = auth.uid() and not must_change_password;
 $$;
 
 create or replace function public.can_access(p_franchise uuid)
@@ -436,7 +465,7 @@ language sql stable security definer set search_path = public
 as $$
   select p_franchise is not null and (
     exists (select 1 from superadmins where user_id = auth.uid())
-    or exists (select 1 from members where user_id = auth.uid() and franchise_id = p_franchise)
+    or exists (select 1 from members where user_id = auth.uid() and franchise_id = p_franchise and not must_change_password)
   );
 $$;
 
@@ -445,7 +474,9 @@ create or replace function public.my_group()
 returns uuid[]
 language sql stable security definer set search_path = public
 as $$
-  select coalesce(array_agg(franchise_id), '{}'::uuid[]) from group_franchises where user_id = auth.uid();
+  select coalesce(array_agg(gf.franchise_id), '{}'::uuid[])
+  from group_franchises gf join group_admins g on g.user_id = gf.user_id
+  where gf.user_id = auth.uid() and not g.must_change_password;
 $$;
 
 -- Boleh MELIHAT franchise ini: siapa pun yang boleh mengubahnya (can_access), dan admin grup yang
@@ -456,7 +487,8 @@ language sql stable security definer set search_path = public
 as $$
   select p_franchise is not null and (
     can_access(p_franchise)
-    or exists (select 1 from group_franchises where user_id = auth.uid() and franchise_id = p_franchise)
+    or exists (select 1 from group_franchises gf join group_admins g on g.user_id = gf.user_id
+               where gf.user_id = auth.uid() and gf.franchise_id = p_franchise and not g.must_change_password)
   );
 $$;
 
@@ -528,14 +560,46 @@ begin
 end;
 $$;
 
--- Dipanggil dashboard setelah admin franchise atau akun keuangan mengganti password buatan superadmin.
+-- Dipanggil dashboard setelah admin franchise, akun keuangan, atau admin grup mengganti password buatan superadmin.
+-- Tandanya baru dilepas kalau password-nya memang sudah lain dari yang dibuat superadmin: memanggil fungsi ini
+-- tanpa mengganti password tidak membuka apa-apa.
 create or replace function public.password_changed()
 returns void
-language sql security definer set search_path = public
+language plpgsql security definer set search_path = public
 as $$
+begin
+  if exists (select 1 from temp_passwords t join auth.users u on u.id = t.user_id
+             where t.user_id = auth.uid() and u.encrypted_password is not distinct from t.hash) then
+    return;
+  end if;
   update members set must_change_password = false where user_id = auth.uid();
   update finance_users set must_change_password = false where user_id = auth.uid();
   update group_admins set must_change_password = false where user_id = auth.uid();
+  delete from temp_passwords where user_id = auth.uid();
+end;
+$$;
+
+-- Dicatat setiap kali superadmin membuat atau mengganti password sebuah akun (lewat Edge Function admin, sesudah
+-- password-nya terpasang di Supabase Auth): sidik password itu, atau tidak ada apa-apa kalau akun tidak wajib menggantinya.
+create or replace function public.remember_temp_password(p_user uuid, p_temp boolean)
+returns void
+language plpgsql security definer set search_path = public
+as $$
+begin
+  delete from temp_passwords where user_id = p_user;
+  if coalesce(p_temp, false) then
+    insert into temp_passwords (user_id, hash)
+    select u.id, u.encrypted_password from auth.users u where u.id = p_user;
+  end if;
+end;
+$$;
+
+-- Jam database, untuk dashboard: umur sebuah file tidak dinilai dari jam komputer yang mungkin tidak tepat.
+create or replace function public.server_now()
+returns timestamptz
+language sql stable set search_path = public
+as $$
+  select now();
 $$;
 
 -- ---------------------------------------------------------------- hak akses
@@ -552,15 +616,18 @@ alter table public.vouchers enable row level security;
 alter table public.payments enable row level security;
 alter table public.shares enable row level security;
 alter table public.ai_edits enable row level security;
+alter table public.ai_examples enable row level security;
 alter table public.wallet_banks enable row level security;
 alter table public.payouts enable row level security;
 alter table public.frames enable row level security;
 alter table public.group_admins enable row level security;
 alter table public.group_franchises enable row level security;
+alter table public.temp_passwords enable row level security;
 
 revoke all on public.platform, public.superadmins, public.franchises, public.members, public.finance_users, public.franchise_secrets,
               public.devices, public.transactions, public.vouchers, public.payments, public.shares, public.frames,
-              public.ai_edits, public.wallet_banks, public.payouts, public.group_admins, public.group_franchises
+              public.ai_edits, public.ai_examples, public.wallet_banks, public.payouts, public.group_admins, public.group_franchises,
+              public.temp_passwords
   from anon, authenticated;
 
 -- Platform: semua akun membaca; hanya superadmin mengubah.
@@ -570,6 +637,11 @@ drop policy if exists platform_write on public.platform;
 create policy platform_write on public.platform for update to authenticated
   using ((select public.is_superadmin())) with check ((select public.is_superadmin()));
 grant select (id, config, updated_at), update (config) on public.platform to authenticated;
+
+-- Contoh gaya AI: superadmin membaca; mengubah lewat admin_ai_example_set. Tamu menerimanya lewat share-get.
+drop policy if exists ai_examples_read on public.ai_examples;
+create policy ai_examples_read on public.ai_examples for select to authenticated using ((select public.is_superadmin()));
+grant select on public.ai_examples to authenticated;
 
 -- Franchise: admin membaca miliknya sendiri (tanpa catatan superadmin), admin grup yang dipantaunya.
 -- Perubahan lewat fungsi save_outlet (pengaturan) dan admin_* (nama, langganan), bukan langsung ke tabel.
@@ -980,6 +1052,7 @@ revoke execute on function public.my_group() from public, anon;
 revoke execute on function public.can_view(uuid) from public, anon;
 revoke execute on function public.whoami() from public, anon;
 revoke execute on function public.password_changed() from public, anon;
+revoke execute on function public.server_now() from public, anon;
 grant execute on function public.is_superadmin() to authenticated;
 grant execute on function public.is_finance() to authenticated;
 grant execute on function public.my_franchise() to authenticated;
@@ -988,6 +1061,9 @@ grant execute on function public.my_group() to authenticated;
 grant execute on function public.can_view(uuid) to authenticated;
 grant execute on function public.whoami() to authenticated;
 grant execute on function public.password_changed() to authenticated;
+grant execute on function public.server_now() to authenticated;
+-- Hanya dipanggil dari dalam fungsi svc_* di bawah.
+revoke execute on function public.remember_temp_password(uuid, boolean) from public, anon, authenticated;
 
 -- Keadaan langganan satu franchise, untuk spanduk di dashboard.
 create or replace function public.franchise_status(p_franchise uuid)
@@ -1042,7 +1118,11 @@ begin
   if jsonb_typeof(p_config) is distinct from 'object' or octet_length(p_config::text) > 2000000 then
     return jsonb_build_object('error', 'invalid');
   end if;
-  update franchises set config = p_config where id = p_franchise;
+  -- Dashboard versi lama tidak mengenal layar sambutan dan menyimpan tanpa itu: yang sudah tersimpan dipertahankan.
+  update franchises
+  set config = case when p_config ? 'welcome' or config -> 'welcome' is null then p_config
+                    else p_config || jsonb_build_object('welcome', config -> 'welcome') end
+  where id = p_franchise;
   if not found then
     return jsonb_build_object('error', 'not-found');
   end if;
@@ -1104,7 +1184,8 @@ as $$
 declare
   grace int := grace_days();
 begin
-  if not exists (select 1 from group_admins where user_id = auth.uid()) then
+  -- Seperti my_group(): akun yang masih memakai password buatan superadmin belum melihat apa-apa.
+  if not exists (select 1 from group_admins where user_id = auth.uid() and not must_change_password) then
     return jsonb_build_object('error', 'forbidden');
   end if;
   return jsonb_build_object('today', (now() at time zone 'Asia/Jakarta')::date, 'grace_days', grace, 'franchises', coalesce((
@@ -1309,7 +1390,7 @@ language sql stable security definer set search_path = public
 as $$
   select exists (select 1 from franchises where id = p_franchise) and (
     exists (select 1 from superadmins where user_id = p_user)
-    or exists (select 1 from members where user_id = p_user and franchise_id = p_franchise)
+    or exists (select 1 from members where user_id = p_user and franchise_id = p_franchise and not must_change_password)
   );
 $$;
 
@@ -1349,6 +1430,7 @@ begin
   if not exists (select 1 from members where user_id = p_user and franchise_id = p_franchise) then
     return jsonb_build_object('error', 'taken');
   end if;
+  perform remember_temp_password(p_user, p_temp);
   return jsonb_build_object('ok', true);
 end;
 $$;
@@ -1379,6 +1461,7 @@ begin
   insert into finance_users (user_id, must_change_password)
   values (p_user, coalesce(p_temp, false))
   on conflict (user_id) do nothing;
+  perform remember_temp_password(p_user, p_temp);
   return jsonb_build_object('ok', true);
 end;
 $$;
@@ -1388,6 +1471,7 @@ returns void
 language sql security definer set search_path = public
 as $$
   update finance_users set must_change_password = coalesce(p_temp, false) where user_id = p_user;
+  select remember_temp_password(p_user, p_temp);
 $$;
 
 create or replace function public.svc_finance_remove(p_user uuid)
@@ -1410,6 +1494,7 @@ begin
   insert into group_admins (user_id, must_change_password)
   values (p_user, coalesce(p_temp, false))
   on conflict (user_id) do nothing;
+  perform remember_temp_password(p_user, p_temp);
   return jsonb_build_object('ok', true);
 end;
 $$;
@@ -1419,6 +1504,7 @@ returns void
 language sql security definer set search_path = public
 as $$
   update group_admins set must_change_password = coalesce(p_temp, false) where user_id = p_user;
+  select remember_temp_password(p_user, p_temp);
 $$;
 
 -- Franchise yang dipantaunya ikut terhapus (on delete cascade).
@@ -1434,6 +1520,7 @@ returns void
 language sql security definer set search_path = public
 as $$
   update members set must_change_password = coalesce(p_temp, false) where user_id = p_user;
+  select remember_temp_password(p_user, p_temp);
 $$;
 
 create or replace function public.svc_member_remove(p_user uuid)
@@ -1777,6 +1864,8 @@ language sql stable security definer set search_path = public
 as $$
   select jsonb_build_object(
     'platform', (select config from platform where id = 1),
+    -- Contoh tiap gaya AI untuk tombol gaya; foto contohnya sendiri tidak ikut.
+    'ai_examples', (select coalesce(jsonb_object_agg(style, url), '{}'::jsonb) from ai_examples where style <> 'sample'),
     'shares', coalesce((
       select jsonb_agg(jsonb_build_object('code', s.code, 'files', s.files, 'created_at', s.created_at,
                                           'expires_at', s.expires_at, 'device_name', s.device_name,
@@ -1949,12 +2038,99 @@ $$;
 
 revoke execute on function public.admin_franchise_receipt_line(uuid, boolean) from public, anon;
 grant execute on function public.admin_franchise_receipt_line(uuid, boolean) to authenticated;
+-- Menyimpan contoh satu gaya AI (atau foto contohnya, style 'sample'); dengan p_url null, menghapusnya.
+-- Hanya superadmin. Filenya sudah diunggah dashboard ke bucket media.
+create or replace function public.admin_ai_example_set(p_style text, p_url text)
+returns jsonb
+language plpgsql security definer set search_path = public
+as $$
+begin
+  if not is_superadmin() then
+    return jsonb_build_object('error', 'forbidden');
+  end if;
+  if p_style is null or p_style !~ '^[a-z0-9-]{1,40}$'
+     or (p_url is not null and (p_url !~ '^(https://|http://(localhost|127\.0\.0\.1)[:/])' or length(p_url) > 600)) then
+    return jsonb_build_object('error', 'bad-request');
+  end if;
+  if p_url is null then
+    delete from ai_examples where style = p_style;
+  else
+    insert into ai_examples (style, url) values (p_style, p_url)
+    on conflict (style) do update set url = excluded.url, updated_at = now();
+  end if;
+  return jsonb_build_object('ok', true);
+end;
+$$;
+
+revoke execute on function public.admin_ai_example_set(text, text) from public, anon;
+grant execute on function public.admin_ai_example_set(text, text) to authenticated;
 revoke execute on function public.share_ai_begin(text, text, text) from public, anon, authenticated;
 revoke execute on function public.share_ai_finish(uuid, boolean, jsonb, text) from public, anon, authenticated;
 revoke execute on function public.ai_usage() from public, anon;
 grant execute on function public.share_ai_begin(text, text, text) to service_role;
 grant execute on function public.share_ai_finish(uuid, boolean, jsonb, text) to service_role;
 grant execute on function public.ai_usage() to authenticated;
+
+-- ---------------------------------------------------------------- file publik (Supabase Storage)
+--
+-- Satu bucket publik "media" untuk file yang boleh diambil siapa saja yang tahu alamatnya (nama filenya acak):
+--   welcome/<id franchise>/<acak>.<ext>   latar layar sambutan tablet: gambar, GIF, atau video
+--   ai-styles/<gaya>-<acak>.<ext>         contoh tiap gaya edit foto AI, dan foto contohnya ('sample')
+-- Hasil foto tamu tidak pernah di sini: itu di bucket R2 yang privat, dengan tautan bertanda tangan.
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('media', 'media', true, 31457280,
+        array['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'video/mp4', 'video/webm'])
+on conflict (id) do update
+  set public = excluded.public, file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
+
+-- Boleh menaruh, mengganti, atau membuang file bernama ini di bucket media: latar sambutan oleh yang boleh
+-- mengubah franchise itu (can_access, jadi bukan admin grup atau akun keuangan); contoh gaya AI hanya superadmin.
+create or replace function public.media_can_change(p_name text)
+returns boolean
+language sql stable security definer set search_path = public
+as $$
+  select case
+    when p_name ~ '^welcome/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[A-Za-z0-9_-][A-Za-z0-9._-]{0,119}$'
+      then can_access(substring(p_name from 9 for 36)::uuid)
+    when p_name ~ '^ai-styles/[A-Za-z0-9_-][A-Za-z0-9._-]{0,119}$' then is_superadmin()
+    else false
+  end;
+$$;
+
+-- Menaruh file baru: seperti di atas, dan satu franchise paling banyak 8 file latar sekaligus. Dashboard membuang file
+-- yang tidak terpakai setiap kali pengaturan disimpan atau dibatalkan, jadi biasanya hanya ada satu atau dua.
+-- Supabase Storage memeriksa batas ini sebelum tiap unggahan biasa, tetapi menulis baris file-nya sendiri tanpa
+-- policy: unggahan yang sengaja memutar (tautan unggah bertanda tangan, atau banyak unggahan bersamaan) bisa
+-- melewatinya. Jadi ini penjaga dari salah pakai, bukan kuota. File tiap franchise ada di foldernya sendiri
+-- (welcome/<id franchise>/), dan superadmin bisa melihat serta menghapusnya di Supabase → Storage.
+create or replace function public.media_can_add(p_name text)
+returns boolean
+language sql stable security definer set search_path = public
+as $$
+  select media_can_change(p_name) and (
+    p_name !~ '^welcome/'
+    or (select count(*) from storage.objects o where o.bucket_id = 'media' and starts_with(o.name, left(p_name, 45))) < 8
+  );
+$$;
+
+revoke execute on function public.media_can_change(text) from public, anon;
+grant execute on function public.media_can_change(text) to authenticated;
+revoke execute on function public.media_can_add(text) from public, anon;
+grant execute on function public.media_can_add(text) to authenticated;
+
+drop policy if exists media_read on storage.objects;
+create policy media_read on storage.objects for select to authenticated
+  using (bucket_id = 'media' and public.media_can_change(name));
+drop policy if exists media_insert on storage.objects;
+create policy media_insert on storage.objects for insert to authenticated
+  with check (bucket_id = 'media' and public.media_can_add(name));
+drop policy if exists media_update on storage.objects;
+create policy media_update on storage.objects for update to authenticated
+  using (bucket_id = 'media' and public.media_can_change(name))
+  with check (bucket_id = 'media' and public.media_can_change(name));
+drop policy if exists media_delete on storage.objects;
+create policy media_delete on storage.objects for delete to authenticated
+  using (bucket_id = 'media' and public.media_can_change(name));
 
 -- ---------------------------------------------------------------- titip saldo
 

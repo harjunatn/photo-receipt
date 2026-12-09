@@ -34,12 +34,42 @@ export function includesVideos(pkg: PackageDef): boolean {
   return pkg.videos !== false;
 }
 
+/** What fills the welcome screen behind its words. A GIF counts as a picture. */
+export type WelcomeBackground = 'theme' | 'color' | 'image' | 'video';
+export type WelcomeAlign = 'left' | 'center' | 'right';
+export type WelcomePlace = 'top' | 'middle' | 'bottom';
+
+/** The welcome screen as the franchise arranged it in its dashboard; the same on all its tablets. */
+export interface WelcomeSettings {
+  background: WelcomeBackground;
+  /** The canvas, for 'color'. */
+  color: string;
+  /** The public address of the picture or video, for 'image' and 'video'. */
+  media: string;
+  /** 0–80 (%): a veil over the picture or video that keeps the words readable: dark under light words, light under dark ones. */
+  veil: number;
+  /** Dark words for a light background, light words for a dark one. */
+  ink: 'dark' | 'light';
+  /** Where the words sit, across and down. */
+  align: WelcomeAlign;
+  place: WelcomePlace;
+  /** The small label above the name; empty leaves it out. */
+  label: string;
+  /** The words on the big start button. */
+  button: string;
+  /** The blue band carrying the outlet's line. */
+  ribbon: boolean;
+  /** Sample prints of the first frames. */
+  prints: boolean;
+}
+
 export interface Settings {
   brand: {
     title: string;
     subtitle: string;
     accent: string;
   };
+  welcome: WelcomeSettings;
   session: {
     countdownSec: number;
     /** Seconds without a touch before the booth moves on by itself. */
@@ -173,6 +203,20 @@ export const DEFAULT_SETTINGS: Settings = {
     subtitle: 'Foto seru, langsung tercetak ala struk belanja',
     accent: '#c2552d',
   },
+  // The theme's own look until the franchise arranges its own.
+  welcome: {
+    background: 'theme',
+    color: '#f7f6f2',
+    media: '',
+    veil: 0,
+    ink: 'dark',
+    align: 'left',
+    place: 'middle',
+    label: 'Photobooth struk — cetak instan',
+    button: 'Mulai foto',
+    ribbon: true,
+    prints: true,
+  },
   session: {
     countdownSec: 3,
     idleSec: 90,
@@ -268,9 +312,9 @@ export const DEFAULT_SETTINGS: Settings = {
     pin: DEFAULT_PIN,
   },
   platform: {
-    name: 'jepretin',
-    watermark: 'didukung oleh jepretin',
-    receiptLine: '@jepretin',
+    name: 'Hello Snaply',
+    watermark: 'didukung oleh Hello Snaply',
+    receiptLine: '@hellosnaply',
     ai: false,
   },
 };

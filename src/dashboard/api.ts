@@ -88,6 +88,15 @@ export interface AiStatus {
   check?: { ok: boolean; message: string };
 }
 
+/**
+ * The pictures on the guest page's style buttons, each the same sample photo drawn in that style. Addresses are public;
+ * '' where there is none yet.
+ */
+export interface AiExamples {
+  sample: string;
+  styles: { id: string; label: string; example: string }[];
+}
+
 /** AI versions made this calendar month, over every franchise. */
 export interface AiUsage {
   done: number;
@@ -383,7 +392,19 @@ export interface OwnerApi {
    */
   watchVoucherUses(onUse: (use: VoucherUse) => void, onLive: (live: boolean) => void): () => void;
   getOutlet(): Promise<unknown>;
+  /** Refuses a welcome screen whose picture or video is no longer there (removed from another page meanwhile). */
   saveOutlet(config: OutletConfig): Promise<void>;
+  /**
+   * Puts a picture, GIF or video for the welcome screen where every tablet can fetch it; returns its public address.
+   * `replacing`: the file it takes the place of, removed at once when it was uploaded on this page and never saved.
+   */
+  uploadWelcomeMedia(file: File, replacing?: string): Promise<string>;
+  /**
+   * Removes the franchise's welcome screen files nothing uses: those uploaded on this page, `replaced` (the one the
+   * saved settings had before), and any other more than an hour old by the server's clock. Never `keep`, nor the file
+   * the saved settings use at that moment (another tab or admin may have saved since this page loaded).
+   */
+  tidyWelcomeMedia(keep: string, replaced?: string): Promise<void>;
   walletSummary(): Promise<WalletSummary>;
   /** The franchise's own choice: QRIS through the platform's account (agreeing to the fees), or not any more. */
   walletChoose(on: boolean): Promise<void>;
@@ -435,7 +456,21 @@ export interface AdminApi extends PayoutApi {
   /** With `check`, Google is also asked whether it accepts the key (free; no picture is made). */
   aiStatus(check: boolean): Promise<AiStatus>;
   aiUsage(): Promise<AiUsage>;
+  /** The styles guests choose from, with the example kept for each and the sample photo they were drawn from. */
+  aiExamples(): Promise<AiExamples>;
+  /** One picture drawn with the platform's key: with no style, a made-up sample photo; with a style, `photo` redrawn in it. */
+  aiDrawExample(style: string | null, photo: Blob | null): Promise<Blob>;
+  /** Keeps a picture where every guest page can load it, as the example of `style` ('sample': the sample photo). Returns its address. */
+  aiSaveExample(style: string, picture: Blob): Promise<string>;
+  aiClearExample(style: string): Promise<void>;
 }
+
+/**
+ * What the first admin of a new franchise starts with, unless the platform owner types another: the owner wanted
+ * it easy to hand over (2026-12-09). Like every handed-over password it must be replaced at first sign-in, and it
+ * cannot be chosen as the new one.
+ */
+export const FIRST_PASSWORD = '12345678';
 
 /** A password for handing over to a new admin: easy to read out, and replaced at first sign-in. */
 export const newTempPassword = () => `${randomString(CODE_ALPHABET, 4)}-${randomString(CODE_ALPHABET, 4)}-${randomString('23456789', 3)}`.toLowerCase();
@@ -491,6 +526,10 @@ const FUNCTION_ERRORS: Record<string, string> = {
   'too-soon': 'Belum waktunya mengajukan pencairan lagi.',
   amount: 'Jumlahnya harus lebih dari nol dan tidak melebihi saldo yang tersedia.',
   blocked: 'Titip saldo dihentikan oleh platform untuk franchise ini.',
+  // Edit foto AI.
+  'no-key': 'API key Gemini belum diisi di server, atau ditolak Google.',
+  refused: 'Layanan AI menolak menggambar ini. Coba sekali lagi, atau pakai foto contoh lain.',
+  failed: 'Layanan AI sedang gagal menggambar. Coba lagi sebentar lagi.',
 };
 
 /** Calls an Edge Function as the signed-in account. A refusal comes back as an Error with a readable message. */
@@ -530,8 +569,19 @@ export async function loadAccount(db: SupabaseClient, email: string): Promise<Ac
 
 /** Sets the password of the signed-in account and notes that it is no longer the one handed over. */
 export async function changeOwnPassword(db: SupabaseClient, password: string): Promise<void> {
+  // Every new franchise admin starts with it, so it is nobody's own password.
+  if (password === FIRST_PASSWORD) throw new Error(`${FIRST_PASSWORD} adalah password awal yang diketahui banyak orang. Pilih password lain.`);
   const { error } = await db.auth.updateUser({ password });
-  if (error) throw new Error(error.message);
+  if (error) {
+    // Supabase answers in English; these two are the ones a person can do something about.
+    if (error.code === 'same_password' || /different from the old/i.test(error.message)) {
+      throw new Error('Password baru harus berbeda dari password yang sekarang.');
+    }
+    if (error.code === 'weak_password' || /weak|easy to guess/i.test(error.message)) {
+      throw new Error('Password itu terlalu mudah ditebak. Pilih yang lebih panjang atau campur huruf dan angka.');
+    }
+    throw new Error(error.message);
+  }
   unwrap(await db.rpc('password_changed'));
 }
 
@@ -540,12 +590,77 @@ async function readPlatform(db: SupabaseClient): Promise<PlatformConfig> {
   return completePlatform(row?.config);
 }
 
+/** The public bucket (Supabase Storage) for files every tablet or guest may fetch: welcome screens, AI style examples. */
+export const MEDIA_BUCKET = 'media';
+const welcomeFolder = (franchiseId: string) => `welcome/${franchiseId}`;
+/** Where the AI style examples are kept: `<style>-<random>.<ext>`, a new name for each version. */
+const AI_FOLDER = 'ai-styles';
+const MEDIA_EXTENSIONS: Record<string, string> = {
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+  'video/mp4': 'mp4',
+  'video/webm': 'webm',
+};
+
+/** Bytes as base64, for a picture sent inside a JSON request. */
+async function base64Of(blob: Blob): Promise<string> {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(binary);
+}
+
+function blobOf(base64: string, type: string): Blob {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return new Blob([bytes], { type });
+}
+
+/** Removes every file in a folder of the public bucket; one left behind only takes a little room. */
+async function emptyFolder(db: SupabaseClient, folder: string): Promise<void> {
+  try {
+    const { data } = await db.storage.from(MEDIA_BUCKET).list(folder, { limit: 1000 });
+    const files = (data ?? []).filter((file) => file.id).map((file) => `${folder}/${file.name}`);
+    if (files.length > 0) await db.storage.from(MEDIA_BUCKET).remove(files);
+  } catch {
+    // Tidying is no reason to fail what was asked.
+  }
+}
+
+/** Removes the files of one style's example other than `keep`. One left behind only takes a little room. */
+async function removeOtherExamples(db: SupabaseClient, style: string, keep: string): Promise<void> {
+  try {
+    const { data } = await db.storage.from(MEDIA_BUCKET).list(AI_FOLDER, { limit: 1000 });
+    const own = new RegExp(`^${style.replace(/[^a-z0-9-]/g, '')}-[0-9a-f-]{36}\\.[a-z0-9]+$`);
+    const others = (data ?? []).filter((file) => file.id && file.name !== keep && own.test(file.name)).map((file) => `${AI_FOLDER}/${file.name}`);
+    if (others.length > 0) await db.storage.from(MEDIA_BUCKET).remove(others);
+  } catch {
+    // Tidying is no reason to fail what was asked.
+  }
+}
+
+/** Supabase Storage answers in English; the ones a person can act on, in their words. */
+function storageProblem(message: string): string {
+  if (/exceeded the maximum allowed size|payload too large|too large/i.test(message)) return 'File terlalu besar untuk diunggah.';
+  if (/mime type|not supported/i.test(message)) return 'Jenis file ini tidak bisa dipakai.';
+  if (/bucket not found/i.test(message)) return 'Tempat penyimpanan file belum disiapkan di server. Hubungi pemilik platform.';
+  if (/row-level security|unauthorized|not allowed/i.test(message)) {
+    return 'File tidak bisa disimpan: akun ini tidak boleh mengubah franchise ini, atau sudah ada 8 file latar yang baru saja dicoba. File coba-coba yang tidak dipakai dibuang sendiri setelah satu jam; coba lagi nanti.';
+  }
+  return message;
+}
+
+const WELCOME_FILE_GONE = 'File latar yang dipilih sudah tidak ada di server (mungkin dihapus dari halaman lain). Pilih file lagi, lalu simpan.';
+
 /** What an admin grup is told when a page still tries to change something. */
 export const READ_ONLY = 'Admin grup hanya bisa melihat. Perubahan dilakukan oleh admin franchise itu atau pemilik platform.';
 
 const CHANGES = [
   'dokuSave', 'dokuTest', 'dokuClear', 'saveFrame', 'deleteFrame', 'createDevice', 'updateDevice', 'deleteDevice',
-  'createVouchers', 'deleteVoucher', 'saveOutlet', 'walletChoose', 'walletSaveBank', 'walletRequest',
+  'createVouchers', 'deleteVoucher', 'saveOutlet', 'uploadWelcomeMedia', 'tidyWelcomeMedia', 'walletChoose', 'walletSaveBank', 'walletRequest',
 ] as const satisfies readonly (keyof OwnerApi)[];
 
 /**
@@ -561,6 +676,72 @@ export function watchOnly(api: OwnerApi): OwnerApi {
 
 export function createSupabaseApi(db: SupabaseClient, account: Account, franchise: Franchise): OwnerApi {
   const fid = franchise.id;
+  // Welcome screen files uploaded on this page and not saved: only this page knows that nothing uses them.
+  const uploadedHere = new Set<string>();
+  /** Where a public address of this franchise's welcome files is inside the bucket; '' for any other address. */
+  const pathIn = (address: string) => {
+    const marker = `/${MEDIA_BUCKET}/${welcomeFolder(fid)}/`;
+    const at = address.indexOf(marker);
+    const name = at < 0 ? '' : address.slice(at + marker.length).split(/[?#]/)[0];
+    return name && !name.includes('/') ? `${welcomeFolder(fid)}/${name}` : '';
+  };
+  /** The welcome file the franchise's saved settings use right now, read afresh; null when that cannot be read. */
+  const savedWelcomeFile = async (): Promise<string | null> => {
+    try {
+      const { data, error } = await db.from('franchises').select('config').eq('id', fid).maybeSingle();
+      if (error) return null;
+      const welcome = (data as { config?: { welcome?: { media?: unknown } } } | null)?.config?.welcome;
+      return pathIn(typeof welcome?.media === 'string' ? welcome.media : '');
+    } catch {
+      return null;
+    }
+  };
+  /** Whether a file of the welcome folder is still there; true when the folder cannot be read (nothing is refused for that). */
+  const welcomeFileThere = async (path: string): Promise<boolean> => {
+    const name = path.slice(path.lastIndexOf('/') + 1);
+    try {
+      const { data, error } = await db.storage.from(MEDIA_BUCKET).list(welcomeFolder(fid), { limit: 100, search: name });
+      return error || !data ? true : data.some((file) => file.name === name);
+    } catch {
+      return true;
+    }
+  };
+  /** Now by the database's clock, so that a computer whose clock is off does not misjudge a file's age; its own if the server cannot say. */
+  const serverNow = async (): Promise<number> => {
+    try {
+      const { data, error } = await db.rpc('server_now');
+      const at = !error && typeof data === 'string' ? Date.parse(data) : NaN;
+      return Number.isFinite(at) ? at : Date.now();
+    } catch {
+      return Date.now();
+    }
+  };
+  /**
+   * Removes the welcome files nothing uses: this page's tries, `before`, and any other more than an hour old by the
+   * server's clock. Never `kept`, nor the file the saved settings use at this moment. Returns how many went.
+   */
+  const removeUnused = async (kept: string, before: string): Promise<number> => {
+    const folder = welcomeFolder(fid);
+    try {
+      const [saved, now, listing] = await Promise.all([savedWelcomeFile(), serverNow(), db.storage.from(MEDIA_BUCKET).list(folder, { limit: 100 })]);
+      // Without knowing which file the saved settings use now, nothing is removed.
+      if (saved === null || listing.error || !listing.data) return 0;
+      // Anything else may be another admin's try that is about to be saved: only once it is an hour old.
+      const old = now - 60 * 60_000;
+      const unused = listing.data
+        .filter((file) => file.id)
+        .map((file) => ({ path: `${folder}/${file.name}`, made: Date.parse(file.created_at ?? '') }))
+        .filter(({ path, made }) => path !== kept && path !== saved && (uploadedHere.has(path) || path === before || made < old))
+        .map(({ path }) => path);
+      if (unused.length === 0) return 0;
+      const { error } = await db.storage.from(MEDIA_BUCKET).remove(unused);
+      if (error) return 0;
+      for (const path of unused) uploadedHere.delete(path);
+      return unused.length;
+    } catch {
+      return 0;
+    }
+  };
   // An admin grup reads; the platform owner and the franchise's own admin also change.
   const watching = account.group && !account.superadmin;
   const api: OwnerApi = {
@@ -736,7 +917,45 @@ export function createSupabaseApi(db: SupabaseClient, account: Account, franchis
       return row?.config ?? {};
     },
     async saveOutlet(config) {
-      checked(await db.rpc('save_outlet', { p_franchise: fid, p_config: config }));
+      let next = config;
+      const media = pathIn(config.welcome.media);
+      if (media && !(await welcomeFileThere(media))) {
+        // Picked on this page and gone meanwhile: tablets would show nothing where the picture or video should be.
+        const shown = config.welcome.background === 'image' || config.welcome.background === 'video';
+        if (shown && media !== (await savedWelcomeFile())) throw new Error(WELCOME_FILE_GONE);
+        // Kept only for going back to it, or the saved file itself removed (in Supabase, say): saved without it, so
+        // tablets show the theme until a new file is picked. A price change is never held up by it.
+        next = { ...config, welcome: { ...config.welcome, media: '' } };
+      }
+      checked(await db.rpc('save_outlet', { p_franchise: fid, p_config: next }));
+    },
+    async uploadWelcomeMedia(file, replacing = '') {
+      // A new name for every file, so tablets and browsers may keep a copy for as long as they like.
+      const path = `${welcomeFolder(fid)}/${crypto.randomUUID()}.${MEDIA_EXTENSIONS[file.type] ?? 'bin'}`;
+      const put = () => db.storage.from(MEDIA_BUCKET).upload(path, file, { contentType: file.type, cacheControl: '31536000', upsert: false });
+      let { error } = await put();
+      // Refused, perhaps only because the folder is full of tries nothing uses (pages closed before saving): room is
+      // made, keeping the file this one replaces until it is in, and it is tried once more.
+      if (error && /row-level security/i.test(error.message) && (await removeUnused(pathIn(replacing), '')) > 0) ({ error } = await put());
+      if (error) throw new Error(storageProblem(error.message));
+      uploadedHere.add(path);
+      // A file tried a moment ago and replaced before it was ever saved goes at once, unless the saved settings use it
+      // after all (a save that went through without this page hearing back).
+      const previous = pathIn(replacing);
+      if (previous && previous !== path && uploadedHere.has(previous)) {
+        const saved = await savedWelcomeFile();
+        if (saved !== null) {
+          uploadedHere.delete(previous);
+          if (saved !== previous) await db.storage.from(MEDIA_BUCKET).remove([previous]).catch(() => undefined);
+        }
+      }
+      return db.storage.from(MEDIA_BUCKET).getPublicUrl(path).data.publicUrl;
+    },
+    async tidyWelcomeMedia(keep, replaced = '') {
+      const kept = pathIn(keep);
+      // Saved: no longer one of this page's tries, whatever happens below.
+      uploadedHere.delete(kept);
+      await removeUnused(kept, pathIn(replaced));
     },
     async walletSummary() {
       const raw = checked<WalletSummary>(await db.rpc('wallet_summary', { p_franchise: fid }));
@@ -856,6 +1075,8 @@ export function createSupabaseAdminApi(db: SupabaseClient): AdminApi {
     async deleteFranchise(id) {
       // Through the server function, which also deletes the logins of the franchise's admins.
       await callFunction(db, 'admin', { action: 'franchise-delete', franchise_id: id });
+      // Its welcome screen files sit in the public bucket, outside the database: they go too.
+      await emptyFolder(db, welcomeFolder(id));
     },
     async listMembers(franchiseId) {
       return checked<{ members: MemberRow[] }>(await db.rpc('admin_members', { p_franchise: franchiseId })).members;
@@ -912,6 +1133,33 @@ export function createSupabaseAdminApi(db: SupabaseClient): AdminApi {
     aiStatus: (check) => callFunction<AiStatus>(db, 'share-ai', { action: 'status', check }),
     async aiUsage() {
       return checked<AiUsage>(await db.rpc('ai_usage'));
+    },
+    async aiExamples() {
+      const [list, saved] = await Promise.all([
+        callFunction<{ styles: { id: string; label: string }[] }>(db, 'share-ai', { action: 'example-styles' }),
+        db.from('ai_examples').select('style,url'),
+      ]);
+      const urls = new Map(((unwrap(saved) ?? []) as { style: string; url: string }[]).map((row) => [row.style, row.url]));
+      return { sample: urls.get('sample') ?? '', styles: list.styles.map(({ id, label }) => ({ id, label, example: urls.get(id) ?? '' })) };
+    },
+    async aiDrawExample(style, photo) {
+      const sent = style && photo ? { style, photo: await base64Of(photo), type: photo.type } : style ? { style } : {};
+      const drawn = await callFunction<{ image?: string; type?: string }>(db, 'share-ai', { action: 'example', ...sent });
+      if (!drawn.image || !drawn.type) throw new Error(FUNCTION_ERRORS.failed);
+      return blobOf(drawn.image, drawn.type);
+    },
+    async aiSaveExample(style, picture) {
+      const name = `${style}-${crypto.randomUUID()}.${MEDIA_EXTENSIONS[picture.type] ?? 'bin'}`;
+      const { error } = await db.storage.from(MEDIA_BUCKET).upload(`${AI_FOLDER}/${name}`, picture, { contentType: picture.type, cacheControl: '31536000', upsert: false });
+      if (error) throw new Error(storageProblem(error.message));
+      const address = db.storage.from(MEDIA_BUCKET).getPublicUrl(`${AI_FOLDER}/${name}`).data.publicUrl;
+      checked(await db.rpc('admin_ai_example_set', { p_style: style, p_url: address }));
+      await removeOtherExamples(db, style, name);
+      return address;
+    },
+    async aiClearExample(style) {
+      checked(await db.rpc('admin_ai_example_set', { p_style: style, p_url: null }));
+      await removeOtherExamples(db, style, '');
     },
   };
 }

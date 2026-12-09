@@ -1,7 +1,7 @@
 import './dashboard.css';
 import './theme.css';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { cloudConfigured, DEFAULT_PLATFORM } from '../lib/cloud/shared';
+import { cloudConfigured, completePlatform, DEFAULT_PLATFORM } from '../lib/cloud/shared';
 import { useStore } from '../lib/store';
 import { applyUpdate, updateReady } from '../lib/update';
 import { ToastHost } from '../ui/components';
@@ -14,6 +14,7 @@ import {
   createSupabaseApi,
   createSupabaseFinanceApi,
   createSupabaseGroupApi,
+  FIRST_PASSWORD,
   getClient,
   loadAccount,
   type Account,
@@ -89,6 +90,18 @@ const CHOSEN_KEY = 'dashboard.franchise';
 /** Finance staff sign in at "#finance"; for the platform owner that address is simply the payouts page. */
 const atFinance = () => location.hash.startsWith('#finance');
 
+// The platform's name as this browser last heard it, so that the menu and the browser tab show the right name
+// at once instead of the built-in one until the server answers (or when it cannot be reached).
+const PLATFORM_NAME_KEY = 'dash.platform.name';
+
+function savedPlatformName(): string {
+  try {
+    return localStorage.getItem(PLATFORM_NAME_KEY)?.trim().slice(0, 40) || DEFAULT_PLATFORM.name;
+  } catch {
+    return DEFAULT_PLATFORM.name;
+  }
+}
+
 function pageFromHash(): PageId | null {
   if (atFinance()) return 'pencairan';
   const wanted = location.hash.split('/')[1];
@@ -112,7 +125,7 @@ export function Dashboard() {
   // The franchise the platform owner is looking at. A franchise admin always sees their own.
   const [chosen, setChosen] = useState<Franchise | null>(savedChoice);
   const [page, setPage] = useState<PageId | null>(pageFromHash);
-  const [platformName, setPlatformName] = useState(DEFAULT_PLATFORM.name);
+  const [platformName, setPlatformName] = useState(() => (demo ? DEFAULT_PLATFORM.name : savedPlatformName()));
   const hasUpdate = useStore(updateReady);
   // undefined = not checked yet, so that "nobody signed in" (null) still shows the login form.
   const signedInAs = useRef<string | null | undefined>(undefined);
@@ -159,24 +172,27 @@ export function Dashboard() {
   // and unlike the platform owner it changes nothing there and has none of the platform's own pages.
   const groupOnly = account !== null && account.group && !account.superadmin;
   const franchise = account?.superadmin || groupOnly ? chosen : (account?.franchise ?? null);
+  // An account still on the password the platform owner made gets nothing from the server until it sets its own:
+  // nothing is asked of it meanwhile (the franchise it had open would only be forgotten).
+  const settingPassword = account?.mustChangePassword === true && !demoData;
   const admin = useMemo<AdminApi | null>(
     () => (!account?.superadmin ? null : demoData ? demoData.admin : createSupabaseAdminApi(getClient())),
     [account, demoData],
   );
   const groupApi = useMemo<GroupApi | null>(
-    () => (!groupOnly ? null : demoData ? demoData.group : createSupabaseGroupApi(getClient())),
-    [groupOnly, demoData],
+    () => (!groupOnly || settingPassword ? null : demoData ? demoData.group : createSupabaseGroupApi(getClient())),
+    [groupOnly, settingPassword, demoData],
   );
   const api = useMemo<OwnerApi | null>(() => {
-    if (!account || !franchise) return null;
+    if (!account || !franchise || settingPassword) return null;
     return demoData ? demoData.apiFor(franchise, groupOnly) : createSupabaseApi(getClient(), account, franchise);
-  }, [account, franchise?.id, franchise?.name, demoData, groupOnly]);
+  }, [account, franchise?.id, franchise?.name, demoData, groupOnly, settingPassword]);
 
   // Finance staff get the payouts and nothing else: no franchise is ever opened for them.
   const financeOnly = account !== null && account.finance && !account.superadmin;
   const financeApi = useMemo<FinanceApi | null>(
-    () => (!financeOnly ? null : demoData ? demoData.admin : createSupabaseFinanceApi(getClient())),
-    [financeOnly, demoData],
+    () => (!financeOnly || settingPassword ? null : demoData ? demoData.admin : createSupabaseFinanceApi(getClient())),
+    [financeOnly, settingPassword, demoData],
   );
 
   const forget = () => {
@@ -189,12 +205,30 @@ export function Dashboard() {
   };
 
   // The platform's name heads the menu; it is the owner's to change.
+  const showPlatformName = (name: string) => {
+    setPlatformName(name);
+    if (demoData) return;
+    try {
+      localStorage.setItem(PLATFORM_NAME_KEY, name);
+    } catch {
+      // Not remembered: the next visit starts from the built-in name again.
+    }
+  };
+  // Everybody may read it, also before signing in, so the sign-in page carries it too.
+  useEffect(() => {
+    if (demo || !cloudConfigured) return;
+    void getClient()
+      .rpc('platform_public')
+      .then(({ data, error }) => {
+        if (!error && data) showPlatformName(completePlatform(data).name);
+      }, () => undefined);
+  }, [demo]);
   useEffect(() => {
     const source = admin ?? financeApi ?? groupApi ?? api;
     if (!source) return;
     void source
       .getPlatform()
-      .then((platform) => setPlatformName(platform.name))
+      .then((platform) => showPlatformName(platform.name))
       .catch(() => undefined);
   }, [admin, financeApi, groupApi, api]);
 
@@ -612,6 +646,7 @@ function NewPassword({ email, onDone }: { email: string; onDone: () => void }) {
   const submit = async (event: Event) => {
     event.preventDefault();
     if (password.length < 8) return setError('Password minimal 8 karakter.');
+    if (password === FIRST_PASSWORD) return setError(`${FIRST_PASSWORD} adalah password awal yang diketahui banyak orang. Pilih password lain.`);
     if (password !== again) return setError('Kedua password tidak sama.');
     setBusy(true);
     setError('');

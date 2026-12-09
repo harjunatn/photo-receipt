@@ -49,6 +49,17 @@ export function promptFor(style: AiStyle): string {
   );
 }
 
+/**
+ * The photo the platform owner's style examples are drawn from, when the owner has none of their own: people who do
+ * not exist, posed as at the booth. The examples every guest sees are never made from a guest's photo.
+ */
+export const SAMPLE_PROMPT =
+  'A natural, realistic colour photo taken with a tablet camera in a photo booth: two cheerful young Indonesian adults, ' +
+  'friends, side by side from the shoulders up, smiling and making a playful pose at the camera, ' +
+  'in front of a plain light backdrop, with soft even light. Landscape, 4:3. ' +
+  'They are made-up people and must not look like any real or famous person. ' +
+  'No text, captions, logos, watermarks or borders.';
+
 /** The plain photos of a session, one per shot, that a guest can pick from: p1 … p6. */
 export const PLAIN_KINDS = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6'] as const;
 export type PlainKind = (typeof PLAIN_KINDS)[number];

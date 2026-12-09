@@ -2,16 +2,18 @@ import { useEffect, useState } from 'preact/hooks';
 import { Check, ImageField, NumberField, Segmented, TextField } from '../admin/fields';
 import { completeOutlet, outletFromSettings, SHARE_DAYS, type OutletConfig } from '../lib/cloud/shared';
 import { boomerangMode, DEFAULT_SETTINGS, formatRupiah, includesVideos } from '../lib/settings';
+import { mergeWelcome } from '../lib/welcome';
 import { toast } from '../ui/components';
 import type { PageProps } from './Dashboard';
 import { DokuSetup } from './DokuSetup';
 import { QrisModePicker, WalletTerms, qrisModeOf, type QrisMode } from './QrisMode';
 import { CardFlow } from '../ui/CardFlow';
 import { LoadState, PageHead, describe, useLoad } from './ui';
+import { WelcomeSettingsPanel } from './WelcomeSettings';
 
 /** What every tablet shares: the outlet's name, logo, prices and ways of paying. Receipt texts are set on each tablet. */
 export function OutletSettings({ api, refresh }: PageProps) {
-  const load = useLoad(async () => completeOutlet(await api.getOutlet(), outletFromSettings(DEFAULT_SETTINGS)), [api]);
+  const load = useLoad(async () => completeOutlet(await api.getOutlet(), outletFromSettings(DEFAULT_SETTINGS), api.demo), [api]);
   // Titip saldo is the franchise's own choice, but it is kept beside the settings, not in them: tablets never need it.
   const wallet = useLoad(() => api.walletSummary(), [api]);
   const [draft, setDraft] = useState<OutletConfig | null>(null);
@@ -19,6 +21,8 @@ export function OutletSettings({ api, refresh }: PageProps) {
   const [walletPick, setWalletPick] = useState<boolean | null>(null);
   const [agreed, setAgreed] = useState(false);
   const [busy, setBusy] = useState(false);
+  // A welcome screen file on its way up: saved or thrown away only once it is in.
+  const [uploading, setUploading] = useState(false);
   const [password, setPassword] = useState('');
 
   useEffect(() => {
@@ -34,11 +38,14 @@ export function OutletSettings({ api, refresh }: PageProps) {
     );
   }
 
-  const edit = (change: (next: OutletConfig) => void) => {
-    const next = structuredClone(draft);
-    change(next);
-    setDraft(next);
-  };
+  // Always on the latest draft: an upload that finishes later must not undo what was changed meanwhile.
+  const edit = (change: (next: OutletConfig) => void) =>
+    setDraft((current) => {
+      if (!current) return current;
+      const next = structuredClone(current);
+      change(next);
+      return next;
+    });
   const activePrices = draft.packages.filter((p) => p.active).length;
 
   const walletSaved = wallet.data?.enabled === true;
@@ -59,6 +66,8 @@ export function OutletSettings({ api, refresh }: PageProps) {
   };
 
   const discard = () => {
+    // Files uploaded for the changes thrown away are not kept either.
+    if (load.data && draft.welcome.media !== load.data.welcome.media) void api.tidyWelcomeMedia(load.data.welcome.media).catch(() => undefined);
     setDraft(structuredClone(load.data));
     setWalletPick(null);
     setAgreed(false);
@@ -70,7 +79,16 @@ export function OutletSettings({ api, refresh }: PageProps) {
       // Titip saldo is switched on before the settings that rely on it and off after them, so that
       // tablets never make a QR for an account the franchise has not chosen.
       if (walletChanged && walletWanted) await api.walletChoose(true);
-      if (outletDirty) await api.saveOutlet(draft);
+      if (outletDirty && load.data) {
+        // Another tab or admin may have saved since this page loaded: on the welcome screen, what this page did not
+        // change is taken as it is saved now, so that an older page never brings back a file replaced meanwhile.
+        const now = completeOutlet(await api.getOutlet(), outletFromSettings(DEFAULT_SETTINGS), api.demo).welcome;
+        const config: OutletConfig = { ...draft, welcome: mergeWelcome(draft.welcome, load.data.welcome, now) };
+        await api.saveOutlet(config);
+        // Saved, so a welcome screen file replaced, or tried and not used, is not kept for nothing; at once, should a
+        // step below fail. Failing to tidy changes nothing saved.
+        void api.tidyWelcomeMedia(config.welcome.media, now.media).catch(() => undefined);
+      }
       if (walletChanged && !walletWanted) await api.walletChoose(false);
       toast(
         walletChanged && walletWanted
@@ -131,13 +149,13 @@ export function OutletSettings({ api, refresh }: PageProps) {
         }
       >
         {dirty && !api.readOnly && (
-          <button class="btn small" disabled={busy} onClick={discard}>
+          <button class="btn small" disabled={busy || uploading} onClick={discard}>
             Batalkan perubahan
           </button>
         )}
         {!api.readOnly && (
-          <button class="btn small primary" disabled={busy || !dirty || needsAgreement} onClick={() => void save()}>
-            {busy ? 'Menyimpan…' : dirty ? 'Simpan' : 'Tersimpan'}
+          <button class="btn small primary" disabled={busy || uploading || !dirty || needsAgreement} onClick={() => void save()}>
+            {busy ? 'Menyimpan…' : uploading ? 'Mengunggah…' : dirty ? 'Simpan' : 'Tersimpan'}
           </button>
         )}
       </PageHead>
@@ -281,6 +299,8 @@ export function OutletSettings({ api, refresh }: PageProps) {
         {!api.readOnly && accountPanel}
 
         {draft.payment.qris && mode === 'own' && !api.readOnly && <DokuSetup api={api} />}
+
+        <WelcomeSettingsPanel api={api} draft={draft} edit={edit} saving={busy} uploading={uploading} setUploading={setUploading} />
 
         <section class="panel span">
           <div class="row">
