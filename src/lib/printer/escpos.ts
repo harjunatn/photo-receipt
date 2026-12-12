@@ -15,6 +15,14 @@ export interface JobOptions {
   /** Blank lines fed after the image so it clears the tear bar. */
   feedLines: number;
   cut: CutMode;
+  /**
+   * Zero bytes sent after each image command (a band, or a stripe of the older format), for
+   * links that can lose data without saying so (Bluetooth LE). A command announces how many
+   * bytes follow; when some went missing the printer takes the zeros instead (blank dots)
+   * and is ready in time for the next command, instead of reading that as text. A printer
+   * that missed nothing skips them: the zero byte means nothing where it reads commands.
+   */
+  guardBytes?: number;
 }
 
 /** Bytes backed by a plain ArrayBuffer, which is what the browser's USB/Bluetooth/serial APIs accept. */
@@ -32,9 +40,10 @@ const STRIPE_ROWS = 24;
  */
 export function encodeJob(img: BitImage, options: JobOptions): Bytes[] {
   const segments: Bytes[] = [Uint8Array.of(ESC, 0x40)];
+  const guard = Math.max(0, Math.round(options.guardBytes ?? 0));
 
-  if (options.rasterMode === 'escstar') segments.push(...encodeEscStar(img, options.bandRows));
-  else segments.push(...encodeGsV0(img, options.bandRows));
+  if (options.rasterMode === 'escstar') segments.push(...encodeEscStar(img, options.bandRows, guard));
+  else segments.push(...encodeGsV0(img, options.bandRows, guard));
 
   const tail: number[] = [];
   if (options.feedLines > 0) tail.push(ESC, 0x64, Math.min(255, Math.round(options.feedLines)));
@@ -46,13 +55,14 @@ export function encodeJob(img: BitImage, options: JobOptions): Bytes[] {
   return segments;
 }
 
-function encodeGsV0(img: BitImage, bandRows: number): Bytes[] {
+function encodeGsV0(img: BitImage, bandRows: number, guard: number): Bytes[] {
   const rowsPerBand = Math.min(1024, Math.max(1, Math.round(bandRows)));
   const bytesPerRow = img.bytesPerRow;
   const bands: Bytes[] = [];
   for (let y = 0; y < img.height; y += rowsPerBand) {
     const rows = Math.min(rowsPerBand, img.height - y);
-    const band = new Uint8Array(8 + rows * bytesPerRow);
+    // A new array is all zeros, so the guard is what is left after the image rows.
+    const band = new Uint8Array(8 + rows * bytesPerRow + guard);
     band.set([GS, 0x76, 0x30, 0x00, bytesPerRow & 0xff, bytesPerRow >> 8, rows & 0xff, rows >> 8]);
     band.set(img.data.subarray(y * bytesPerRow, (y + rows) * bytesPerRow), 8);
     bands.push(band);
@@ -60,7 +70,7 @@ function encodeGsV0(img: BitImage, bandRows: number): Bytes[] {
   return bands;
 }
 
-function encodeEscStar(img: BitImage, bandRows: number): Bytes[] {
+function encodeEscStar(img: BitImage, bandRows: number, guard: number): Bytes[] {
   const stripesPerSegment = Math.max(1, Math.floor(bandRows / STRIPE_ROWS));
   const stripeBytes = 5 + img.width * 3 + 1;
   const stripeCount = Math.ceil(img.height / STRIPE_ROWS);
@@ -69,10 +79,11 @@ function encodeEscStar(img: BitImage, bandRows: number): Bytes[] {
 
   for (let first = 0; first < stripeCount; first += stripesPerSegment) {
     const count = Math.min(stripesPerSegment, stripeCount - first);
-    const segment = new Uint8Array(count * stripeBytes);
+    // Each stripe announces its own length, so each gets its own zeros after it.
+    const segment = new Uint8Array(count * (stripeBytes + guard));
     for (let s = 0; s < count; s++) {
       const top = (first + s) * STRIPE_ROWS;
-      let p = s * stripeBytes;
+      let p = s * (stripeBytes + guard);
       segment.set([ESC, 0x2a, 33, img.width & 0xff, img.width >> 8], p);
       p += 5;
       for (let x = 0; x < img.width; x++) {

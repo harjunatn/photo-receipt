@@ -11,6 +11,34 @@ export interface WriteOptions {
   bleChunk: number;
   bleChunkDelayMs: number;
   bleWrite: BleWriteMode;
+  /** Most bytes a second over Bluetooth LE; 0 sends as fast as the tablet can. Left out: the default below. */
+  bleRate?: number;
+}
+
+/**
+ * How fast data goes to a Bluetooth LE printer unless the operator chose otherwise.
+ * Bluetooth LE has no brake: the tablet can hand over data faster than the printer's
+ * Bluetooth part passes it on (often a 115200-baud line, about 11 KB a second), and
+ * what does not fit is dropped without any error. The printer then reads the rest of
+ * the picture as text. A third of that line's speed leaves room for slower printers.
+ */
+export const BLE_DEFAULT_RATE = 4000;
+/** Slower than this a receipt takes minutes; a smaller speed, typed by mistake, counts as this one. */
+export const BLE_MIN_RATE = 500;
+
+/** What a link looks like and how data went over it last, for the Printer tab and the dashboard. */
+export interface LinkInfo {
+  /** The print service in use, e.g. "18f0". */
+  service: string;
+  /** What its print channel can do: "w" confirmed packets, "n" unconfirmed ones, "wn" both. */
+  can: string;
+  /** How the last data went, and with how many bytes a packet; empty before the first print. */
+  mode: 'confirmed' | 'unconfirmed' | '';
+  packet: number;
+  /** Times a large packet was refused and small ones took over. */
+  fallbacks: number;
+  /** Times a packet failed and was sent once more. */
+  retries: number;
 }
 
 /** A way of getting bytes to the printer. */
@@ -24,6 +52,8 @@ export interface Transport {
   reconnect(options: ConnectOptions): Promise<string | null>;
   disconnect(): Promise<void>;
   write(data: Bytes, options: WriteOptions): Promise<void>;
+  /** Details of the open link worth showing when a print goes wrong; only Bluetooth LE has any. */
+  describeLink?(): LinkInfo | null;
 }
 
 function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
@@ -75,6 +105,8 @@ function shortUuid(uuid: string): string {
 
 /** Bytes that fit in one Bluetooth LE packet on every link, however little the two sides negotiated. */
 const BLE_SAFE_PACKET = 20;
+/** How long to wait before sending a packet once more after it failed on a link that is still open. */
+export const BLE_RETRY_MS = 300;
 
 /**
  * How long opening the Bluetooth link may take. This is where a printer that
@@ -112,6 +144,12 @@ class BluetoothTransport implements Transport {
   private characteristic: BluetoothRemoteGATTCharacteristic | null = null;
   /** Set once this printer has refused a larger packet, so later prints skip the failed attempt. */
   private smallPacketsOnly = false;
+  /** Whether this link has carried a large confirmed packet: after that, one that fails is a hiccup, not a refusal. */
+  private largeTaken = false;
+  /** When the next packet may leave (on the clock that never jumps), and how large the last one was. */
+  private paceAt = 0;
+  private pacedBytes = 0;
+  private link: LinkInfo | null = null;
 
   /** The attempt in progress, so a manual connect and the automatic retry never open the link at the same time. */
   private opening: Promise<void> | null = null;
@@ -210,6 +248,17 @@ class BluetoothTransport implements Transport {
         characteristics.find((c) => c.properties.writeWithoutResponse) ?? characteristics.find((c) => c.properties.write);
       if (writable) {
         this.characteristic = writable;
+        this.largeTaken = false;
+        const can = (writable.properties.write ? 'w' : '') + (writable.properties.writeWithoutResponse ? 'n' : '');
+        // Counts carry over a reconnect: they tell how this printer has behaved since the page opened.
+        this.link = {
+          service: shortUuid(service.uuid),
+          can,
+          mode: '',
+          packet: 0,
+          fallbacks: this.link?.fallbacks ?? 0,
+          retries: this.link?.retries ?? 0,
+        };
         return;
       }
     }
@@ -225,15 +274,37 @@ class BluetoothTransport implements Transport {
     this.device?.gatt?.disconnect();
     this.characteristic = null;
     this.device = null;
+    this.link = null;
+  }
+
+  describeLink(): LinkInfo | null {
+    return this.link ? { ...this.link } : null;
+  }
+
+  /** Waits until the next packet may leave, so that no more than `rate` bytes a second go out. */
+  private async pace(bytes: number, rate: number): Promise<void> {
+    if (rate <= 0) return;
+    // The clock that only runs forward: setting the tablet's time must not hold a print up.
+    const now = performance.now();
+    // A packet's turn starts where the one before it ends. It never waits longer than that packet's
+    // share of time at the speed asked for now, so a speed that was raised counts at once; and an
+    // idle link earns no credit for a burst.
+    const wait = Math.max(0, Math.min(this.paceAt - now, (this.pacedBytes * 1000) / rate));
+    this.pacedBytes = bytes;
+    this.paceAt = now + wait + (bytes * 1000) / rate;
+    if (wait > 0) await sleep(wait);
   }
 
   async write(data: Bytes, options: WriteOptions): Promise<void> {
     const characteristic = this.characteristic;
     if (!characteristic) throw new Error('Printer Bluetooth belum terhubung.');
     const { write: canConfirm, writeWithoutResponse: canSkipConfirm } = characteristic.properties;
+    const asked = options.bleRate === undefined || !Number.isFinite(options.bleRate) ? BLE_DEFAULT_RATE : options.bleRate;
+    const rate = asked <= 0 ? 0 : Math.max(BLE_MIN_RATE, asked);
     let size = this.smallPacketsOnly ? BLE_SAFE_PACKET : Math.min(512, Math.max(BLE_SAFE_PACKET, Math.round(options.bleChunk)));
 
     let offset = 0;
+    let retried = false;
     while (offset < data.length) {
       // An unconfirmed packet longer than the link allows is cut short without
       // any error, which garbles the print. So in automatic mode anything above
@@ -243,15 +314,42 @@ class BluetoothTransport implements Transport {
         options.bleWrite === 'without-response' ||
         (options.bleWrite === 'auto' && canSkipConfirm && (size <= BLE_SAFE_PACKET || !canConfirm));
       const chunk = data.subarray(offset, offset + size);
+      // Nothing along a Bluetooth LE link holds the tablet back when the printer falls
+      // behind: what does not fit is dropped without a word. So the pace is kept here.
+      await this.pace(chunk.length, rate);
       try {
         if (withoutResponse) await characteristic.writeValueWithoutResponse(chunk);
         else await characteristic.writeValueWithResponse(chunk);
       } catch (error) {
-        // A refused packet was not printed at all: drop to the safe size and send it again.
-        if (withoutResponse || size <= BLE_SAFE_PACKET || !this.characteristic) throw error;
-        size = BLE_SAFE_PACKET;
-        this.smallPacketsOnly = true;
-        continue;
+        // The link itself is gone: nothing more can be sent over it.
+        if (this.characteristic !== characteristic || this.device?.gatt?.connected === false) throw error;
+        if (!retried) {
+          // Most failures on an open link are a hiccup (the tablet's Bluetooth busy for a moment),
+          // and a packet that failed has as a rule not reached the printer: one more try after a pause.
+          retried = true;
+          if (this.link) this.link.retries += 1;
+          await sleep(BLE_RETRY_MS);
+          continue;
+        }
+        retried = false;
+        if (!withoutResponse && chunk.length > BLE_SAFE_PACKET && !this.largeTaken) {
+          // A large packet, twice, on a link that has never carried one: the printer refuses them.
+          // From here on everything goes in the always-safe size, this packet first.
+          size = BLE_SAFE_PACKET;
+          this.smallPacketsOnly = true;
+          if (this.link) this.link.fallbacks += 1;
+          continue;
+        }
+        // Twice, and not because the packet was too large: the link is of no use as it is.
+        // Smaller packets would not help; closing it makes the booth open a fresh one.
+        if (this.device?.gatt?.connected) this.device.gatt.disconnect();
+        throw error;
+      }
+      retried = false;
+      if (!withoutResponse && chunk.length > BLE_SAFE_PACKET) this.largeTaken = true;
+      if (this.link) {
+        this.link.mode = withoutResponse ? 'unconfirmed' : 'confirmed';
+        this.link.packet = size;
       }
       offset += chunk.length;
       if (options.bleChunkDelayMs > 0) await sleep(options.bleChunkDelayMs);

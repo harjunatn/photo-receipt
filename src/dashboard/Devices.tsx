@@ -2,15 +2,8 @@ import { useState } from 'preact/hooks';
 import { toast } from '../ui/components';
 import { newDevicePin, type Device, type DevicePatch } from './api';
 import type { PageProps } from './Dashboard';
-import { deviceState } from './stats';
+import { deviceState, printerLine, recentProblem } from './stats';
 import { CopyButton, LoadState, PageHead, ago, describe, useLoad } from './ui';
-
-const PRINTER_LABEL: Record<string, string> = {
-  connected: 'terhubung',
-  printing: 'sedang mencetak',
-  connecting: 'menghubungkan',
-  disconnected: 'belum terhubung',
-};
 
 /** The tablets: creating one gives the code and PIN to type into that tablet. */
 export function Devices({ api }: PageProps) {
@@ -103,6 +96,7 @@ function DeviceCard({ device, now, busy, readOnly, onPatch, onDelete }: CardProp
   const [confirm, setConfirm] = useState<'delete' | 'unpair' | null>(null);
   const state = deviceState(device, now);
   const queued = device.status.queued ?? 0;
+  const problem = device.paired ? recentProblem(device.status, now) : null;
 
   return (
     <section class="panel">
@@ -146,7 +140,7 @@ function DeviceCard({ device, now, busy, readOnly, onPatch, onDelete }: CardProp
         </div>
         <div>
           <dt>Printer</dt>
-          <dd>{device.paired ? (PRINTER_LABEL[device.status.printer ?? ''] ?? '—') : '—'}</dd>
+          <dd>{device.paired ? printerLine(device.status) : '—'}</dd>
         </div>
         <div>
           <dt>Pengaturan tablet</dt>
@@ -156,6 +150,11 @@ function DeviceCard({ device, now, busy, readOnly, onPatch, onDelete }: CardProp
         </div>
       </dl>
       {queued > 0 && <p class="hint">{queued} transaksi masih menunggu dikirim dari tablet ini.</p>}
+      {problem && (
+        <p class="hint">
+          Masalah cetak terakhir ({ago(problem.at, now)}): {problem.text}
+        </p>
+      )}
       {device.pin_fails >= 10 && <p class="banner err">Sepuluh kali PIN salah. Buat PIN baru untuk membuka kembali kode ini.</p>}
 
       {readOnly ? null : renaming !== null ? (

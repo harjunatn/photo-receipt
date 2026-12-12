@@ -4,7 +4,7 @@ import { createPersistedStore, createStore, useStore } from '../store';
 import { sleep } from '../util';
 import { decodeJob } from './decode';
 import { concatBytes, encodeJob, type Bytes } from './escpos';
-import { createTransport, PreviewTransport, transportSupported, type Transport } from './transports';
+import { createTransport, PreviewTransport, transportSupported, type LinkInfo, type Transport } from './transports';
 
 export interface PrinterState {
   status: 'disconnected' | 'connecting' | 'connected' | 'printing';
@@ -16,6 +16,10 @@ export interface PrinterState {
   progress: number;
   /** What the simulated printer produced last, shown on screen instead of paper. */
   simulated: BitImage | null;
+  /** How the open link carries data, where that can differ from printer to printer (Bluetooth LE). */
+  link: LinkInfo | null;
+  /** The last receipt sent: when, how many bytes went out, how long that took and whether it went through. */
+  lastPrint: { at: number; bytes: number; ms: number; ok: boolean } | null;
 }
 
 const state = createStore<PrinterState>({
@@ -25,6 +29,8 @@ const state = createStore<PrinterState>({
   error: '',
   progress: 0,
   simulated: null,
+  link: null,
+  lastPrint: null,
 });
 
 /** One print that broke off, or a printer that went away, kept so staff can see a pattern. */
@@ -35,18 +41,59 @@ export interface PrintProblem {
   /** How much of the receipt had been sent, 0…1; null when it happened between prints. */
   progress: number | null;
   message: string;
+  /** How the link was carrying data at that moment (Bluetooth LE), e.g. "ff00 wn confirmed 100". */
+  link?: string;
 }
 
 /** The last problems, newest first, kept on this tablet for the Printer tab. */
 export const printProblems = createPersistedStore<PrintProblem[]>('booth.printer.problems.v1', []);
 const MAX_PROBLEMS = 20;
 
+/** The stored problems; an entry damaged into something else than a list reads as none. */
+function problemList(): PrintProblem[] {
+  const stored: unknown = printProblems.get();
+  return Array.isArray(stored) ? (stored as PrintProblem[]) : [];
+}
+
+/** A link's details in a few words, for the problem list and the dashboard. */
+export function linkSummary(link: LinkInfo | null): string {
+  if (!link) return '';
+  return [
+    link.service,
+    link.can,
+    link.mode && `${link.mode} ${link.packet}`,
+    link.fallbacks > 0 && `fallbacks ${link.fallbacks}`,
+    link.retries > 0 && `retries ${link.retries}`,
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
 function noteProblem(progress: number | null, message: string): void {
-  const { kind, deviceName } = state.get();
-  const [last] = printProblems.get();
+  const { kind, deviceName, link } = state.get();
+  const [last] = problemList();
   // A broken-off print often reports twice (the failed write, then the disconnect); keep one.
   if (last && Date.now() - last.at < 5000) return;
-  printProblems.set([{ at: Date.now(), kind, device: deviceName, progress, message }, ...printProblems.get()].slice(0, MAX_PROBLEMS));
+  const problem: PrintProblem = { at: Date.now(), kind, device: deviceName, progress, message };
+  if (link) problem.link = linkSummary(link);
+  printProblems.set([problem, ...problemList()].slice(0, MAX_PROBLEMS));
+}
+
+/**
+ * What the tablet tells the dashboard about its printer: its state and kind of link, and, so a
+ * print that came out wrong at an outlet can be looked into from afar, its name, how the link
+ * carries data, the last receipt sent and the latest problems. Never throws: reporting in must
+ * not fail over a detail.
+ */
+export function printerReport(): Record<string, unknown> {
+  const { status, kind, deviceName, link, lastPrint } = state.get();
+  const report: Record<string, unknown> = { printer: status, transport: kind };
+  try {
+    Object.assign(report, { device: deviceName, link: linkSummary(link), print: lastPrint, problems: problemList().slice(0, 3) });
+  } catch {
+    // The state and the kind of link are what the dashboard cannot do without; they are in already.
+  }
+  return report;
 }
 
 /**
@@ -58,10 +105,18 @@ function noteProblem(progress: number | null, message: string): void {
  * not forget it.
  */
 const OWED_KEY = 'booth.printer.owed.v1';
+/**
+ * More than a printer can be left waiting for: the largest image command, at the widest paper and
+ * the tallest block, is about 107 KB. A stored number above this is damaged, or counts zeros
+ * between commands as well; it is cut down to this, which pays any real debt without sending
+ * zeros for minutes.
+ */
+const MAX_OWED = 128 * 1024;
 
 export function owedBytes(): number {
   try {
-    return Math.max(0, Math.floor(Number(localStorage.getItem(OWED_KEY)) || 0));
+    const stored = Number(localStorage.getItem(OWED_KEY));
+    return Number.isFinite(stored) && stored > 0 ? Math.min(MAX_OWED, Math.floor(stored)) : 0;
   } catch {
     return 0;
   }
@@ -106,6 +161,8 @@ function describe(error: unknown): string {
     return 'Browser menolak akses ke printer. Pastikan halaman dibuka lewat HTTPS.';
   }
   if (error instanceof DOMException && error.name === 'NetworkError') return 'Sambungan ke printer putus di tengah pengiriman data.';
+  // The browser's own words for a Bluetooth packet that failed ("GATT operation failed for unknown reason.").
+  if (error instanceof Error && /^GATT\b/i.test(error.message)) return 'Printer Bluetooth tidak menerima data yang dikirim. Coba cetak lagi.';
   if (error instanceof Error && error.message) return error.message;
   return 'Terjadi kesalahan pada printer.';
 }
@@ -173,7 +230,7 @@ export const printer = {
       transport = next;
       wanted = true;
       if (settingsStore.get().printer.transport !== kind) settingsStore.update((s) => void (s.printer.transport = kind));
-      patch({ status: 'connected', deviceName, error: '', kind });
+      patch({ status: 'connected', deviceName, error: '', kind, link: next.describeLink?.() ?? null });
       return true;
     } catch (error) {
       // Another attempt may have connected meanwhile; a late failure must not undo that.
@@ -204,7 +261,7 @@ export const printer = {
         return state.get().status === 'connected';
       }
       wanted = true;
-      patch({ status: 'connected', deviceName, error: '' });
+      patch({ status: 'connected', deviceName, error: '', link: transport?.describeLink?.() ?? null });
       return true;
     } catch {
       if (mine === generation && state.get().status !== 'connected') patch({ status: 'disconnected' });
@@ -218,7 +275,7 @@ export const printer = {
     clearTimeout(retryTimer);
     await transport?.disconnect().catch(() => undefined);
     transport = null;
-    patch({ status: 'disconnected', deviceName: '', error: '', progress: 0 });
+    patch({ status: 'disconnected', deviceName: '', error: '', progress: 0, link: null });
   },
 
   /** Prints the image the given number of times. Rejects with a readable message on failure. */
@@ -230,42 +287,51 @@ export const printer = {
     if (state.get().status === 'printing') throw new Error('Printer masih mencetak.');
 
     const p = settingsStore.get().printer;
+    const simulated = active instanceof PreviewTransport;
     const segments = encodeJob(bits, {
       rasterMode: p.rasterMode,
       bandRows: p.bandRows,
       feedLines: p.feedLines,
       cut: p.cut,
+      // Room for two lost packets after each block; other links lose nothing without saying so.
+      guardBytes: active.kind === 'bluetooth' && p.bleGuard ? Math.min(1024, Math.max(128, 2 * Math.round(p.bleChunk))) : 0,
     });
     const total = segments.reduce((sum, s) => sum + s.length, 0) * copies;
+    const largest = segments.reduce((max, s) => Math.max(max, s.length), 0);
+    const startedAt = Date.now();
     let sent = 0;
-    // The part being sent when the print breaks off; the printer may still be waiting for all of it.
-    let sending: Bytes | null = null;
+    const finish = (ok: boolean) => ({ link: active.describeLink?.() ?? null, lastPrint: { at: startedAt, bytes: sent, ms: Date.now() - startedAt, ok } });
 
     patch({ status: 'printing', progress: 0, error: '' });
     try {
-      const owed = active instanceof PreviewTransport ? 0 : owedBytes();
-      if (owed > 0) {
-        await active.write(catchUpBytes(owed), p);
-        setOwed(0);
+      if (!simulated) {
+        const owed = owedBytes();
+        if (owed > 0) await active.write(catchUpBytes(owed), p);
+        // Until this receipt is out, the printer may be left waiting in the middle of a block: by a
+        // link that breaks (which can show one block late, or not at all), or by the page going away
+        // (a reload, a tablet that switches off). So the debt is written down first and struck off
+        // at the end. A whole block is always enough, and zeros the printer does not need cost no paper.
+        setOwed(largest);
       }
       for (let copy = 0; copy < copies; copy++) {
         for (const segment of segments) {
-          sending = segment;
           await active.write(segment, p);
-          sending = null;
           sent += segment.length;
           patch({ progress: sent / total });
           if (p.bandDelayMs > 0) await sleep(p.bandDelayMs);
         }
       }
+      if (!simulated) setOwed(0);
       if (active instanceof PreviewTransport) {
         patch({ simulated: decodeJob(concatBytes(active.takeJob())).image });
       }
-      patch({ status: 'connected', progress: 1 });
+      patch({ status: 'connected', progress: 1, ...finish(true) });
     } catch (error) {
       const message = describe(error);
-      if (sending) setOwed(sending.length);
-      noteProblem(sent / total, state.get().status === 'disconnected' ? `Koneksi terputus. ${message}` : message);
+      // The problem list also keeps the browser's own words, which tell one kind of failure from another.
+      const raw = error instanceof Error && error.message !== message ? ` [${error.message}]` : '';
+      patch(finish(false));
+      noteProblem(sent / total, (state.get().status === 'disconnected' ? `Koneksi terputus. ${message}` : message) + raw);
       // A failed write usually means the link is gone; only the transport's own
       // disconnect event knows for sure, so stay "connected" unless it fired.
       if (state.get().status === 'printing') patch({ status: 'connected', progress: 0, error: message });

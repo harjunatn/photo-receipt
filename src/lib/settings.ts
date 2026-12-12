@@ -146,6 +146,10 @@ export interface Settings {
     bleChunk: number;
     bleChunkDelayMs: number;
     bleWrite: BleWriteMode;
+    /** Most bytes a second sent over Bluetooth LE; 0 for no limit. */
+    bleRate: number;
+    /** Zero bytes after each part of the image over Bluetooth LE, so lost data does not turn the rest into text. */
+    bleGuard: boolean;
     baudRate: number;
     /** Offer every USB device in the chooser, for printers that do not report the printer class. */
     usbShowAll: boolean;
@@ -286,6 +290,8 @@ export const DEFAULT_SETTINGS: Settings = {
     bleChunk: 100,
     bleChunkDelayMs: 0,
     bleWrite: 'auto',
+    bleRate: 4000,
+    bleGuard: true,
     baudRate: 9600,
     usbShowAll: false,
     // Mid-tones are lifted because thermal dots spread; brightness and contrast

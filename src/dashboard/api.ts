@@ -14,7 +14,19 @@ export interface Device {
   /** Frame ids offered on this tablet, or null when the tablet decides for itself. */
   frames: string[] | null;
   active: boolean;
-  status: { printer?: string; transport?: string; queued?: number };
+  status: {
+    printer?: string;
+    transport?: string;
+    queued?: number;
+    /** The printer's own name, as the tablet sees it. */
+    device?: string;
+    /** How a Bluetooth LE link carries data, in a few words. */
+    link?: string;
+    /** The last receipt sent: bytes, how long it took, and whether it went through. */
+    print?: { at: number; bytes: number; ms: number; ok: boolean } | null;
+    /** The latest prints that broke off, newest first. */
+    problems?: { at: number; kind?: string; device?: string; progress: number | null; message: string; link?: string }[];
+  };
   paired: boolean;
   paired_at: string | null;
   last_seen_at: string | null;

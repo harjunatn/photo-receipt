@@ -99,3 +99,32 @@ describe('decodeJob', () => {
     expect(decoded.image.height).toBe(30);
   });
 });
+
+describe('encodeJob with zeros after each part of the image', () => {
+  it('adds them after every block and nowhere else', () => {
+    const img = noiseImage(384, 150);
+    const plain = encodeJob(img, { ...BASE, feedLines: 3, cut: 'full' });
+    const guarded = encodeJob(img, { ...BASE, feedLines: 3, cut: 'full', guardBytes: 128 });
+    expect(guarded.map((s) => s.length)).toEqual(plain.map((s, i) => s.length + (i >= 1 && i <= 3 ? 128 : 0)));
+    for (let i = 1; i <= 3; i++) {
+      expect(Array.from(guarded[i].subarray(0, plain[i].length))).toEqual(Array.from(plain[i]));
+      expect(guarded[i].subarray(plain[i].length).every((b) => b === 0)).toBe(true);
+    }
+  });
+
+  it('puts them after every stripe of the older image format, where each stripe announces its own length', () => {
+    const plain = encodeJob(noiseImage(48, 96), { ...BASE, rasterMode: 'escstar', bandRows: 48 });
+    const guarded = encodeJob(noiseImage(48, 96), { ...BASE, rasterMode: 'escstar', bandRows: 48, guardBytes: 64 });
+    const stripe = 5 + 48 * 3 + 1;
+    // init, line spacing, two segments of two stripes each, line-spacing reset
+    expect(guarded.map((s) => s.length)).toEqual(plain.map((s, i) => s.length + (i === 2 || i === 3 ? 2 * 64 : 0)));
+    for (const i of [2, 3]) {
+      for (let k = 0; k < 2; k++) {
+        const at = k * (stripe + 64);
+        expect(Array.from(guarded[i].subarray(at, at + stripe))).toEqual(Array.from(plain[i].subarray(k * stripe, (k + 1) * stripe)));
+        expect(guarded[i][at + stripe - 1]).toBe(0x0a);
+        expect(guarded[i].subarray(at + stripe, at + stripe + 64).every((b) => b === 0)).toBe(true);
+      }
+    }
+  });
+});

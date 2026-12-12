@@ -8,6 +8,8 @@ import {
   deviceState,
   groupTotals,
   niceCeiling,
+  printerLine,
+  recentProblem,
   seriesByDay,
   total,
   type StatRow,
@@ -323,5 +325,38 @@ describe('deviceState', () => {
     expect(deviceState({ ...base, paired: false, last_seen_at: null }, now).label).toBe('Belum dipasangkan');
     expect(deviceState({ ...base, pin_fails: 10 }, now).label).toBe('PIN terkunci');
     expect(deviceState({ ...base, active: false }, now).label).toBe('Nonaktif');
+  });
+});
+
+describe('what the dashboard shows of a tablet\'s printer', () => {
+  const NOW = Date.parse('2026-12-12T03:00:00Z');
+  const HOUR = 3_600_000;
+
+  it('names the printer and the kind of link next to its state', () => {
+    expect(printerLine({ printer: 'connected', transport: 'bluetooth', device: 'RPP02N_BLE' })).toBe('terhubung · RPP02N_BLE · Bluetooth');
+    // A tablet on an older version of the app reports only the state and the link.
+    expect(printerLine({ printer: 'disconnected', transport: 'usb' })).toBe('belum terhubung · USB');
+    expect(printerLine({})).toBe('—');
+    expect(printerLine({ printer: 7, transport: ['usb'], device: { name: 'x' } })).toBe('—');
+  });
+
+  it('shows the latest print that broke off, with how far it got', () => {
+    const problems = [
+      { at: NOW - 2 * HOUR, kind: 'bluetooth', device: 'RPP02N_BLE', progress: 0.431, message: 'Printer Bluetooth tidak menerima data yang dikirim.', link: 'ff00 wn confirmed 100' },
+      { at: NOW - 30 * HOUR, kind: 'bluetooth', device: 'RPP02N_BLE', progress: null, message: 'Printer terputus saat tidak sedang mencetak.' },
+    ];
+    expect(recentProblem({ problems }, NOW)).toEqual({
+      at: '2026-12-12T01:00:00.000Z',
+      text: 'terhenti di 43% · Printer Bluetooth tidak menerima data yang dikirim. (ff00 wn confirmed 100)',
+    });
+    expect(recentProblem({ problems: problems.slice(1) }, NOW)?.text).toBe('Printer terputus saat tidak sedang mencetak.');
+  });
+
+  it('leaves out a problem from more than a week ago, and anything that is not a problem report', () => {
+    expect(recentProblem({ problems: [{ at: NOW - 8 * 24 * HOUR, progress: 0.5, message: 'lama' }] }, NOW)).toBeNull();
+    expect(recentProblem({}, NOW)).toBeNull();
+    for (const problems of [null, 'x', [], [null], [5], ['x'], [{ at: 'kemarin', message: 'x' }], [{ at: NOW, message: 7 }], [{ at: Infinity, message: 'x' }], [{ at: 1e300, message: 'x' }]]) {
+      expect(recentProblem({ problems }, NOW)).toBeNull();
+    }
   });
 });

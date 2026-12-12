@@ -1,6 +1,6 @@
 import type { PayMethod } from '../log';
 import type { StatRow } from '../../dashboard/stats';
-import { printer } from '../printer/manager';
+import { printerReport } from '../printer/manager';
 import { settingsStore } from '../settings';
 import { forgetWelcomeFile } from '../welcome';
 import { createPersistedStore, createStore } from '../store';
@@ -282,11 +282,10 @@ export async function syncNow(): Promise<boolean> {
       if (!pushed.ok) throw new Error('Server menolak kiriman transaksi.');
     }
 
-    const state = printer.state.get();
     covered = refetches;
     const result = await rpc<SyncResult>('device_sync', {
       p_token: pairing.token,
-      p_status: { printer: state.status, transport: state.kind, queued: outboxStore.get().length },
+      p_status: { ...printerReport(), queued: outboxStore.get().length },
       p_known: localStorage.getItem(VERSION_KEY),
     });
     if (!current()) return false;

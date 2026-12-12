@@ -173,3 +173,17 @@ describe('a print that broke off', () => {
     expect(textPrinted(printer.received)).toBe(0);
   });
 });
+
+describe('a link that breaks in the last few bytes of a receipt', () => {
+  it('still leaves a whole block of debt, as the bytes that went missing may belong to the block before', async () => {
+    const printer = fakeUsbPrinter();
+    const { printer: manager, owedBytes } = await import('../src/lib/printer/manager');
+    await manager.disconnect();
+    await manager.connect('usb');
+    // 2 bytes to reset, three blocks of 96 rows and one of 12, then the feed and cut: the link breaks inside those.
+    const image = 2 + 3 * (8 + 96 * 48) + (8 + 12 * 48);
+    printer.control.breakAt = image + 3;
+    await expect(manager.print(RECEIPT)).rejects.toThrow();
+    expect(owedBytes()).toBe(8 + 96 * 48);
+  });
+});

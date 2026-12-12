@@ -2,8 +2,9 @@ import { useEffect, useMemo, useState } from 'preact/hooks';
 import { listSessions } from '../lib/db';
 import { samplePhoto } from '../lib/demoScene';
 import { printer, printProblems, usePrinter } from '../lib/printer/manager';
+import { classicName, DELIVERY_PRESETS } from '../lib/printer/presets';
 import { useStore } from '../lib/store';
-import { transportSupported } from '../lib/printer/transports';
+import { BLE_MIN_RATE, transportSupported } from '../lib/printer/transports';
 import { composePhotoOnly, composeTestPage, loadReceiptFonts, receiptToBits } from '../lib/receipt/compose';
 import { DEFAULT_SETTINGS, useSettings, type TransportKind } from '../lib/settings';
 import { ReceiptPaper } from '../ui/components';
@@ -14,13 +15,21 @@ import { CardFlow } from '../ui/CardFlow';
 const KIND_HINTS: Record<TransportKind, string> = {
   usb: 'Sambungkan printer ke tablet dengan kabel (lewat OTG / USB hub). Tekan Hubungkan, pilih printernya di jendela Chrome, lalu izinkan.',
   bluetooth:
-    'Untuk printer dengan Bluetooth Low Energy (BLE). Nyalakan printer, tekan Hubungkan, lalu pilih printernya di jendela Chrome — tidak perlu pairing lewat pengaturan Android. Printer yang halaman tes-nya mencantumkan PIN (misalnya P7A) lebih stabil lewat jenis koneksi Serial. Setelah aplikasi diperbarui, printer BLE harus dihubungkan ulang.',
+    'Untuk printer dengan Bluetooth Low Energy (BLE). Nyalakan printer, tekan Hubungkan, lalu pilih printernya di jendela Chrome — tidak perlu pairing lewat pengaturan Android. Printer yang juga punya Bluetooth biasa lebih cepat dan lebih stabil lewat jenis koneksi Serial: tandanya halaman tes-nya mencantumkan PIN (misalnya P7A), atau namanya di daftar berakhiran _BLE. Setelah aplikasi diperbarui, printer BLE harus dihubungkan ulang.',
   serial:
     'Untuk printer Bluetooth biasa (yang punya PIN, misalnya P7A) dan printer dengan adaptor serial. Sekali saja: pairing printernya di Pengaturan → Bluetooth tablet (PIN biasanya 0000 atau 1234), lalu tekan Hubungkan dan pilih printernya. Setelah itu aplikasi menyambung sendiri, juga setelah dimuat ulang atau diperbarui. Butuh Chrome versi 138 ke atas.',
   preview: 'Tidak mencetak ke kertas. Hasil cetak ditampilkan di layar — cocok untuk mencoba aplikasi tanpa printer.',
 };
 
 const KIND_LABEL: Record<TransportKind, string> = { usb: 'USB', bluetooth: 'Bluetooth', serial: 'Serial', preview: 'Simulasi' };
+
+const LINK_MODE_LABEL = { confirmed: 'dengan konfirmasi', unconfirmed: 'tanpa konfirmasi' };
+/** What a Bluetooth printer's print channel accepts, by the letters the link reports. */
+const LINK_CAN_LABEL: Record<string, string> = {
+  wn: 'menerima kiriman dengan dan tanpa konfirmasi',
+  w: 'hanya menerima kiriman dengan konfirmasi',
+  n: 'hanya menerima kiriman tanpa konfirmasi',
+};
 
 const STATUS_LABEL = {
   disconnected: 'Belum terhubung',
@@ -39,6 +48,7 @@ export function PrinterTab() {
   const supported = transportSupported(kind);
   const linked = state.status === 'connected' || state.status === 'printing';
   const otherLink = linked && state.kind !== kind;
+  const classic = linked && state.kind === 'bluetooth' ? classicName(state.deviceName) : null;
 
   // Tune against a real guest photo when there is one; skin tones are what matters.
   useEffect(() => {
@@ -93,6 +103,14 @@ export function PrinterTab() {
           </p>
         )}
         {state.error && <p class="error-text">{state.error}</p>}
+        {classic && (
+          <p class="banner">
+            Nama printer ini berakhiran _BLE: biasanya ia juga punya Bluetooth biasa, dengan nama {classic}. Lewat jenis koneksi
+            Serial cetaknya lebih cepat dan lebih stabil. Caranya: pairing {classic} di Pengaturan → Bluetooth tablet (PIN biasanya
+            0000 atau 1234), lalu pilih Serial di atas dan tekan Hubungkan.
+          </p>
+        )}
+        {linked && <LinkFacts />}
         <div class="row">
           {(state.status === 'disconnected' || otherLink) && (
             <button class="btn primary" disabled={!supported} onClick={() => void printer.connect(kind)}>
@@ -239,28 +257,11 @@ export function PrinterTab() {
           hilang dengan mode Stabil.
         </p>
         <div class="row">
-          <button
-            class="btn small"
-            onClick={() =>
-              edit((s) => Object.assign(s.printer, { bleChunk: 180, bleChunkDelayMs: 0, bleWrite: 'without-response', bandDelayMs: 0, bandRows: 128 }))
-            }
-          >
-            Cepat
-          </button>
-          <button
-            class="btn small"
-            onClick={() => edit((s) => Object.assign(s.printer, { bleChunk: 100, bleChunkDelayMs: 0, bleWrite: 'auto', bandDelayMs: 0, bandRows: 96 }))}
-          >
-            Sedang (bawaan)
-          </button>
-          <button
-            class="btn small"
-            onClick={() =>
-              edit((s) => Object.assign(s.printer, { bleChunk: 20, bleChunkDelayMs: 0, bleWrite: 'with-response', bandDelayMs: 30, bandRows: 48 }))
-            }
-          >
-            Stabil
-          </button>
+          {(['Cepat', 'Sedang (bawaan)', 'Stabil'] as const).map((name) => (
+            <button key={name} class="btn small" onClick={() => edit((s) => Object.assign(s.printer, DELIVERY_PRESETS[name]))}>
+              {name}
+            </button>
+          ))}
         </div>
         <div class="admin-grid" style={{ margin: 0 }}>
           <Segmented
@@ -276,6 +277,15 @@ export function PrinterTab() {
           <NumberField label="Jeda antar kiriman (ms)" value={p.bandDelayMs} min={0} max={500} onChange={(v) => edit((s) => void (s.printer.bandDelayMs = v))} />
           <NumberField label="Bluetooth: byte per paket" value={p.bleChunk} min={20} max={512} onChange={(v) => edit((s) => void (s.printer.bleChunk = v))} />
           <NumberField label="Bluetooth: jeda per paket (ms)" value={p.bleChunkDelayMs} min={0} max={100} onChange={(v) => edit((s) => void (s.printer.bleChunkDelayMs = v))} />
+          <NumberField
+            label="Bluetooth: kecepatan kirim (byte per detik)"
+            hint="Printer Bluetooth membuang data yang datang lebih cepat daripada yang sanggup ia terima, lalu sisa struk keluar sebagai huruf acak. Turunkan kalau itu masih terjadi."
+            value={p.bleRate}
+            min={BLE_MIN_RATE}
+            max={50000}
+            step={500}
+            onChange={(v) => edit((s) => void (s.printer.bleRate = v))}
+          />
           <Segmented
             label="Bluetooth: cara kirim"
             value={p.bleWrite}
@@ -285,6 +295,12 @@ export function PrinterTab() {
               { value: 'without-response', label: 'Tanpa konfirmasi' },
             ]}
             onChange={(mode) => edit((s) => void (s.printer.bleWrite = mode))}
+          />
+          <Check
+            label="Bluetooth: pengaman data hilang"
+            hint="Menyisipkan sedikit data kosong setelah tiap potongan gambar, supaya data yang hilang di jalan hanya merusak satu potongan dan sisa struk tetap benar. Matikan hanya kalau muncul celah putih di antara potongan gambar."
+            checked={p.bleGuard}
+            onChange={(v) => edit((s) => void (s.printer.bleGuard = v))}
           />
           <Segmented
             label="Serial: kecepatan (baud)"
@@ -298,6 +314,35 @@ export function PrinterTab() {
 
       <PrintProblems />
     </CardFlow>
+  );
+}
+
+const KB = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 1 });
+
+/**
+ * How the link carries data and how the last receipt went. Bluetooth printers differ in this,
+ * and it is what to read out when a print came out wrong.
+ */
+function LinkFacts() {
+  const { link, lastPrint } = usePrinter();
+  if (!link && !lastPrint) return null;
+  const seconds = lastPrint ? lastPrint.ms / 1000 : 0;
+  return (
+    <p class="hint">
+      {link && (
+        <>
+          Jalur {link.service}
+          {LINK_CAN_LABEL[link.can] ? ` · ${LINK_CAN_LABEL[link.can]}` : ''}
+          {link.mode ? ` · dikirim ${LINK_MODE_LABEL[link.mode]}, ${link.packet} byte per paket` : ''}
+          {link.fallbacks > 0 ? ' · paket besar ditolak printer, dipakai paket kecil' : ''}
+          {link.retries > 0 ? ` · ${link.retries} paket dikirim ulang` : ''}
+          {lastPrint ? '. ' : '.'}
+        </>
+      )}
+      {lastPrint &&
+        `Cetakan terakhir${lastPrint.ok ? '' : ' (gagal)'}: ${KB.format(lastPrint.bytes / 1024)} KB dalam ${KB.format(seconds)} detik` +
+          (seconds > 0 ? ` (${KB.format(lastPrint.bytes / 1024 / seconds)} KB per detik).` : '.')}
+    </p>
   );
 }
 
@@ -333,7 +378,10 @@ function PrintProblems() {
                   {problem.device ? ` · ${problem.device}` : ''}
                   {problem.progress !== null ? ` · terhenti di ${Math.round(problem.progress * 100)}%` : ''}
                 </span>
-                <span class="hint">{problem.message}</span>
+                <span class="hint">
+                  {problem.message}
+                  {problem.link ? ` (${problem.link})` : ''}
+                </span>
               </li>
             ))}
           </ul>
@@ -345,6 +393,11 @@ function PrintProblems() {
           </p>
         </>
       )}
+      <p class="hint">
+        Cetakan Bluetooth yang berubah jadi huruf acak di tengah struk tidak tercatat di sini, karena printer tidak memberi tahu
+        saat ia kehilangan data. Kalau itu terjadi: turunkan kecepatan kirim Bluetooth di atas, atau pakai jenis koneksi Serial
+        kalau printernya juga punya Bluetooth biasa.
+      </p>
     </section>
   );
 }

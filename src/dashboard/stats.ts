@@ -90,6 +90,52 @@ export function deviceState(device: DeviceLike, now: number): { label: string; t
   return isOnline(device, now) ? { label: 'Online', tag: 'ok' } : { label: 'Offline', tag: '' };
 }
 
+const PRINTER_LABEL: Record<string, string> = {
+  connected: 'terhubung',
+  printing: 'sedang mencetak',
+  connecting: 'menghubungkan',
+  disconnected: 'belum terhubung',
+};
+
+const TRANSPORT_LABEL: Record<string, string> = { usb: 'USB', bluetooth: 'Bluetooth', serial: 'Serial', preview: 'Simulasi' };
+
+/** A problem older than this says nothing about how the printer is doing now. */
+const PROBLEM_SHOWN_DAYS = 7;
+const DAY_MS = 86_400_000;
+
+/** What a tablet reports about its printer. It comes from the tablet, so no field can be relied on. */
+export interface PrinterReport {
+  printer?: unknown;
+  transport?: unknown;
+  device?: unknown;
+  problems?: unknown;
+}
+
+/** The printer's state, its name and the kind of link, as far as the tablet reported them. */
+export function printerLine(status: PrinterReport): string {
+  const parts = [
+    typeof status.printer === 'string' ? PRINTER_LABEL[status.printer] : '',
+    typeof status.device === 'string' ? status.device.slice(0, 40) : '',
+    typeof status.transport === 'string' ? TRANSPORT_LABEL[status.transport] : '',
+  ];
+  return parts.filter(Boolean).join(' · ') || '—';
+}
+
+/**
+ * The latest print that broke off on a tablet, if it is recent: when (as an ISO time) and what
+ * happened. Checked field by field: a tablet that reports something else must not break the page.
+ */
+export function recentProblem(status: PrinterReport, now: number): { at: string; text: string } | null {
+  const [problem] = (Array.isArray(status.problems) ? status.problems : []) as unknown[];
+  if (typeof problem !== 'object' || problem === null) return null;
+  const { at, message, progress, link } = problem as Record<string, unknown>;
+  if (typeof at !== 'number' || !Number.isFinite(at) || typeof message !== 'string') return null;
+  if (at > now + DAY_MS || now - at > PROBLEM_SHOWN_DAYS * DAY_MS) return null;
+  const stopped = typeof progress === 'number' && Number.isFinite(progress) ? `terhenti di ${Math.round(progress * 100)}% · ` : '';
+  const how = typeof link === 'string' && link ? ` (${link.slice(0, 80)})` : '';
+  return { at: new Date(at).toISOString(), text: `${stopped}${message.slice(0, 200)}${how}` };
+}
+
 /** YYYY-MM-DD moved by whole months, keeping the day where the month has it (31 Jan + 1 month = 28/29 Feb). */
 export function addMonths(day: string, months: number): string {
   const [y, m, d] = day.split('-').map(Number);
