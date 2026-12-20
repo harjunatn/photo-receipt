@@ -250,7 +250,7 @@ interface SyncResult {
   platform?: unknown;
   outlet_version?: string;
   franchise?: { id?: string; name?: string };
-  subscription?: { active?: unknown; paid_until?: unknown; grace_days?: unknown };
+  subscription?: { active?: unknown; paid_until?: unknown; grace_days?: unknown; per_booth?: unknown; booth_until?: unknown };
   frames_version?: string;
 }
 
@@ -302,6 +302,8 @@ export async function syncNow(): Promise<boolean> {
         active: result.subscription.active !== false,
         paidUntil: typeof result.subscription.paid_until === 'string' ? result.subscription.paid_until : null,
         graceDays: typeof result.subscription.grace_days === 'number' ? result.subscription.grace_days : 7,
+        perBooth: result.subscription.per_booth === true,
+        boothUntil: typeof result.subscription.booth_until === 'string' ? result.subscription.booth_until : null,
       };
       if (JSON.stringify(next) !== JSON.stringify(subscriptionStore.get())) subscriptionStore.set(next);
     }

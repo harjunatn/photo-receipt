@@ -37,7 +37,7 @@ export function CheckIcon() {
 }
 
 /** Line icons for the dashboard's menu and buttons: one stroke weight, drawn on a 24px grid. */
-function Line({ children, size = 18 }: { children: ComponentChildren; size?: number }) {
+function Line({ children, size = 18, weight = 1.7 }: { children: ComponentChildren; size?: number; weight?: number }) {
   return (
     <svg
       viewBox="0 0 24 24"
@@ -45,7 +45,7 @@ function Line({ children, size = 18 }: { children: ComponentChildren; size?: num
       height={size}
       fill="none"
       stroke="currentColor"
-      stroke-width="1.7"
+      stroke-width={weight}
       stroke-linecap="round"
       stroke-linejoin="round"
       aria-hidden="true"
@@ -183,6 +183,134 @@ export function DownloadIcon() {
   return (
     <Line size={16}>
       <path d="M12 4v11M7 11l5 5 5-5M5 20h14" />
+    </Line>
+  );
+}
+
+/** Icons of the tablet's staff settings: a little heavier, to stay clear at arm's length. */
+interface IconProps {
+  size?: number;
+}
+
+export function CameraIcon({ size = 20 }: IconProps) {
+  return (
+    <Line size={size} weight={2.2}>
+      <path d="M4 8h3l2-3h6l2 3h3v11H4z" />
+      <circle cx="12" cy="13" r="3.5" />
+    </Line>
+  );
+}
+
+export function ArrowRightIcon({ size = 18 }: IconProps) {
+  return (
+    <Line size={size} weight={2.2}>
+      <path d="M5 12h14M13 6l6 6-6 6" />
+    </Line>
+  );
+}
+
+/** Two-way arrows in a circle: send and fetch again. */
+export function RefreshIcon({ size = 18 }: IconProps) {
+  return (
+    <Line size={size} weight={2}>
+      <path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7" />
+    </Line>
+  );
+}
+
+/** An arrow turning back: put it back the way it came. */
+export function ResetIcon({ size = 18 }: IconProps) {
+  return (
+    <Line size={size} weight={2.2}>
+      <path d="M4 12a8 8 0 1 0 2.3-5.7M4 4v5h5" />
+    </Line>
+  );
+}
+
+export function TrashIcon({ size = 18 }: IconProps) {
+  return (
+    <Line size={size} weight={2}>
+      <path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" />
+    </Line>
+  );
+}
+
+export function LockIcon({ size = 20 }: IconProps) {
+  return (
+    <Line size={size} weight={2}>
+      <rect x="5" y="11" width="14" height="9" rx="2" />
+      <path d="M8 11V8a4 4 0 0 1 8 0v3" />
+    </Line>
+  );
+}
+
+export function InfoIcon({ size = 20 }: IconProps) {
+  return (
+    <Line size={size} weight={2}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 11v6M12 7.5v.5" />
+    </Line>
+  );
+}
+
+/** A storage box, for the settings backup. */
+export function ArchiveIcon({ size = 20 }: IconProps) {
+  return (
+    <Line size={size} weight={2}>
+      <path d="M4 7v12h16V7M2 4h20v3H2zM10 11h4" />
+    </Line>
+  );
+}
+
+export function ExpandIcon({ size = 20 }: IconProps) {
+  return (
+    <Line size={size} weight={2}>
+      <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
+    </Line>
+  );
+}
+
+export function LinkIcon({ size = 20 }: IconProps) {
+  return (
+    <Line size={size} weight={2}>
+      <path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1" />
+    </Line>
+  );
+}
+
+export function ReceiptIcon({ size = 20 }: IconProps) {
+  return (
+    <Line size={size} weight={2}>
+      <path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6" />
+    </Line>
+  );
+}
+
+export function NewsIcon({ size = 20 }: IconProps) {
+  return (
+    <Line size={size} weight={2}>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M7 8h10M7 12h4M7 16h4M14 12h3v4h-3z" />
+    </Line>
+  );
+}
+
+export function PrinterIcon({ size = 20 }: IconProps) {
+  return (
+    <Line size={size} weight={2}>
+      <path d="M6 9V3h12v6" />
+      <rect x="3" y="9" width="18" height="8" rx="2" />
+      <path d="M6 14h12v7H6z" />
+    </Line>
+  );
+}
+
+/** A triangle with an exclamation mark, for the list of things that went wrong. */
+export function AlertIcon({ size = 20 }: IconProps) {
+  return (
+    <Line size={size} weight={2}>
+      <path d="M12 4 3 20h18L12 4z" />
+      <path d="M12 10v4M12 17v.5" />
     </Line>
   );
 }

@@ -132,6 +132,7 @@ export function Franchises({ admin, current, open, changed }: AdminPageProps) {
               {current?.id === row.id && <span class="tag">Sedang dibuka</span>}
               {row.ai_enabled && <span class="tag">AI</span>}
               {!row.receipt_line && <span class="tag">Struk tanpa merek platform</span>}
+              {row.per_booth && <span class="tag">Paket per booth</span>}
               {row.wallet_enabled && <span class="tag">Titip saldo</span>}
               {row.wallet_blocked && <span class="tag warn">Titip saldo dihentikan</span>}
               <span class={`tag ${STATE_TAG[row.state]}`}>{STATE_LABEL[row.state]}</span>
@@ -139,7 +140,7 @@ export function Franchises({ admin, current, open, changed }: AdminPageProps) {
             <dl class="facts">
               <div>
                 <dt>Langganan sampai</dt>
-                <dd>{row.paid_until ? dateOnly(row.paid_until) : 'Tanpa batas'}</dd>
+                <dd>{row.per_booth ? 'Per booth (paket tiap booth)' : row.paid_until ? dateOnly(row.paid_until) : 'Tanpa batas'}</dd>
               </div>
               <div>
                 <dt>Tablet</dt>
@@ -244,6 +245,8 @@ function FranchiseEditor(props: {
   const [aiLimit, setAiLimit] = useState(String(row.ai_monthly_limit));
   // The platform's own line at the bottom of this franchise's receipts: printed unless switched off here.
   const [receiptLine, setReceiptLine] = useState(row.receipt_line);
+  // Packages per booth: each booth then runs on what was bought for it, not on the franchise's date.
+  const [perBooth, setPerBooth] = useState(row.per_booth);
   // Titip saldo is the franchise's own choice; here the platform owner only lets it, or stops it.
   const [walletAllowed, setWalletAllowed] = useState(!row.wallet_blocked);
   const [busy, setBusy] = useState(false);
@@ -272,6 +275,10 @@ function FranchiseEditor(props: {
   useEffect(() => {
     setReceiptLine(row.receipt_line);
   }, [row.receipt_line]);
+
+  useEffect(() => {
+    setPerBooth(row.per_booth);
+  }, [row.per_booth]);
 
   const limit = Number(aiLimit);
   const limitValid = aiLimit.trim() !== '' && Number.isInteger(limit) && limit >= 0 && limit <= 100_000;
@@ -307,6 +314,12 @@ function FranchiseEditor(props: {
       await admin.setFranchiseReceiptLine(row.id, receiptLine);
       props.onSaved({ id: row.id, name: row.name });
     }, 'Disimpan. Tablet franchise ini mengikutinya dalam satu-dua menit.');
+
+  const savePerBooth = () =>
+    run(async () => {
+      await admin.setFranchisePerBooth(row.id, perBooth);
+      props.onSaved({ id: row.id, name: row.name });
+    }, perBooth ? 'Disimpan. Booth yang belum punya paket berhenti menerima tamu sampai paketnya dibeli.' : 'Disimpan. Booth kembali mengikuti tanggal langganan franchise.');
 
   const saveWallet = () =>
     run(async () => {
@@ -413,6 +426,34 @@ function FranchiseEditor(props: {
         <div class="row">
           <button class="btn small primary" disabled={busy || !aiDirty || !limitValid} onClick={() => void saveAi()}>
             {aiDirty ? 'Simpan' : 'Tersimpan'}
+          </button>
+        </div>
+      </div>
+
+      <div class="panel" style={{ boxShadow: 'none' }}>
+        <h2>Paket per booth</h2>
+        <p class="hint">
+          Tiap booth berjalan dengan paketnya sendiri (harian sampai tahunan), yang dibeli admin franchise dari menu <b>Booth Saya</b>{' '}
+          dan dibayar QRIS ke akun DOKU platform. Paket dan harganya diatur di <b>Pengaturan platform</b>.
+        </p>
+        <label class="check">
+          <input type="checkbox" checked={perBooth} onChange={(event) => setPerBooth(event.currentTarget.checked)} />
+          <span>
+            Franchise ini memakai paket per booth
+            <small>
+              Selama menyala, tanggal langganan franchise di atas tidak dipakai. Booth tanpa paket yang masih berlaku berhenti menerima
+              tamu, tanpa masa tenggang; paket yang sudah dibeli tetap tersimpan kalau ini dimatikan lagi.
+            </small>
+          </span>
+        </label>
+        {perBooth && !row.per_booth && (
+          <p class="banner">
+            Begitu disimpan, semua booth franchise ini berhenti menerima tamu sampai paketnya dibeli. Beri tahu adminnya lebih dulu.
+          </p>
+        )}
+        <div class="row">
+          <button class="btn small primary" disabled={busy || perBooth === row.per_booth} onClick={() => void savePerBooth()}>
+            {perBooth === row.per_booth ? 'Tersimpan' : 'Simpan'}
           </button>
         </div>
       </div>

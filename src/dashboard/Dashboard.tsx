@@ -514,6 +514,7 @@ export function Dashboard() {
               </p>
             )}
             <SubscriptionBanner status={status.data} superadmin={admin !== null} />
+            {status.data?.per_booth && current !== 'perangkat' && <PackageBanner key={franchise.id} api={api} onOpen={() => go('perangkat')} />}
             {(() => {
               const View = (franchisePage ?? FRANCHISE_PAGES[0]).view;
               return <View key={`${franchise.id}:${current}`} api={api} go={go} refresh={status.reload} />;
@@ -584,6 +585,25 @@ function SubscriptionBanner({ status, superadmin }: { status: FranchiseStatus | 
     <p class={`banner ${status.state === 'grace' ? '' : 'err'}`}>
       {text}
       {superadmin ? ' Atur di menu Franchise.' : ' Hubungi pemilik platform.'}
+    </p>
+  );
+}
+
+/** Where booths run on packages of their own: says how many have none, since those take no guests. Booth Saya shows it per booth. */
+function PackageBanner({ api, onOpen }: { api: OwnerApi; onOpen: () => void }) {
+  const load = useLoad(() => api.boothPackages().catch(() => null), [api]);
+  if (!load.data?.per_booth) return null;
+  const now = Date.parse(load.data.now);
+  const all = Object.values(load.data.until);
+  const without = all.filter((until) => !until || Date.parse(until) <= now).length;
+  if (without === 0) return null;
+  return (
+    <p class="banner">
+      {without === all.length ? (all.length === 1 ? 'Booth' : `Semua booth (${all.length})`) : `${without} dari ${all.length} booth`} belum punya paket
+      langganan yang aktif, jadi tidak menerima tamu.{' '}
+      <button class="link" onClick={onOpen}>
+        {api.readOnly ? 'Lihat di Booth Saya' : 'Aktifkan di Booth Saya'}
+      </button>
     </p>
   );
 }

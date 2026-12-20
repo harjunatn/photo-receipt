@@ -96,6 +96,13 @@ export interface Subscription {
   /** Last day covered (YYYY-MM-DD), or null for no end. */
   paidUntil: string | null;
   graceDays: number;
+  /**
+   * The franchise's booths each run on a package of their own: the date above does not count, only
+   * `boothUntil`. Absent on what a tablet remembered before packages existed.
+   */
+  perBooth?: boolean;
+  /** The moment this booth's own package ends (ISO), or null when it has none. */
+  boothUntil?: string | null;
 }
 
 /** active: running · grace: ran out, booths still run for a few days · expired: booths stopped · suspended: stopped by the platform owner. */
@@ -114,6 +121,8 @@ export function addDays(day: string, days: number): string {
 export function subscriptionState(subscription: Subscription | null, now: Date = new Date()): SubscriptionState {
   if (!subscription) return 'active';
   if (!subscription.active) return 'suspended';
+  // A booth on its own package runs to the minute that package ends, without days of grace.
+  if (subscription.perBooth) return subscription.boothUntil && Date.parse(subscription.boothUntil) > now.getTime() ? 'active' : 'expired';
   if (!subscription.paidUntil) return 'active';
   const today = jakartaDay(now);
   if (today <= subscription.paidUntil) return 'active';

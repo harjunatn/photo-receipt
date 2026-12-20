@@ -9,7 +9,7 @@ import { formatRupiah } from '../lib/settings';
 import { useStore } from '../lib/store';
 import { toast } from '../ui/components';
 import { ShareQrDialog } from '../ui/ShareQr';
-import { QrIcon } from '../ui/icons';
+import { DownloadIcon, QrIcon } from '../ui/icons';
 import { CardFlow } from '../ui/CardFlow';
 
 const PAGE_SIZE = 30;
@@ -43,7 +43,9 @@ export function BoothTxTab() {
   if (!pairing) {
     return (
       <CardFlow>
-        <p class="banner panel span">Sambungkan tablet ini ke dashboard dulu (tab Sambungan) untuk melihat transaksinya.</p>
+        <section class="panel span">
+          <p class="banner">Sambungkan tablet ini ke dashboard dulu (tab Sambungan) untuk melihat transaksinya.</p>
+        </section>
       </CardFlow>
     );
   }
@@ -79,99 +81,106 @@ export function BoothTxTab() {
   };
 
   return (
-    <CardFlow>
-      <section class="panel span">
-        <div class="row">
-          <div class="grow">
-            <h2>Transaksi {pairing.name}</h2>
-            <p class="hint">Hanya sesi dari tablet ini, sesuai yang tercatat di server.</p>
+    <>
+      <CardFlow>
+        <section class="panel span">
+          <div class="card-head">
+            <div>
+              <h2>Transaksi {pairing.name}</h2>
+              <p class="muted">Hanya sesi dari tablet ini, sesuai yang tercatat di server.</p>
+            </div>
+            <button class="btn small" disabled={exporting || !load.data?.total} onClick={() => void exportCsv()}>
+              <DownloadIcon />
+              {exporting ? 'Menyiapkan…' : 'Unduh CSV'}
+            </button>
           </div>
-          <button class="btn small" disabled={exporting || !load.data?.total} onClick={() => void exportCsv()}>
-            {exporting ? 'Menyiapkan…' : 'Unduh CSV'}
-          </button>
-        </div>
-        <div class="row">
-          <div class="chips tight grow">
-            {RANGES.map((option) => (
-              <button
-                key={option.days}
-                class={`chip ${days === option.days ? 'on' : ''}`}
-                onClick={() => {
-                  setDays(option.days);
+          <div class="filter-row">
+            <div class="seg inline" role="group" aria-label="Rentang hari">
+              {RANGES.map((option) => (
+                <button
+                  key={option.days}
+                  type="button"
+                  class={days === option.days ? 'on' : ''}
+                  aria-pressed={days === option.days}
+                  onClick={() => {
+                    setDays(option.days);
+                    setOffset(0);
+                  }}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+            <label class="field">
+              <select
+                aria-label="Cara bayar"
+                value={method}
+                onChange={(event) => {
+                  setMethod(event.currentTarget.value as PayMethod | '');
                   setOffset(0);
                 }}
               >
-                {option.label}
-              </button>
-            ))}
-          </div>
-          <label class="field">
-            <select
-              value={method}
-              onChange={(event) => {
-                setMethod(event.currentTarget.value as PayMethod | '');
-                setOffset(0);
-              }}
-            >
-              <option value="">Semua cara bayar</option>
-              {METHODS.map((option) => (
-                <option key={option} value={option}>
-                  {PAY_METHOD_LABEL[option]}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-        {queued > 0 && <p class="banner">{queued} sesi terakhir belum terkirim ke server, jadi belum muncul di daftar ini.</p>}
-      </section>
-
-      <section class={`panel span ${load.loading ? 'busy' : ''}`}>
-        {load.error && <p class="banner err">Daftar transaksi butuh internet. {load.error}</p>}
-        {!load.data && !load.error && <div class="spinner" />}
-        {load.data?.rows.length === 0 && <p class="hint">Belum ada transaksi pada pilihan ini.</p>}
-        {load.data && load.data.rows.length > 0 && (
-          <div class="table-wrap">
-            <table class="table">
-              <thead>
-                <tr>
-                  <th>Waktu</th>
-                  <th>No.</th>
-                  <th>Frame · pilihan</th>
-                  <th>Cara bayar</th>
-                  <th class="num">Harga</th>
-                  <th class="num">QR</th>
-                </tr>
-              </thead>
-              <tbody>
-                {load.data.rows.map((tx) => (
-                  <tr key={tx.id}>
-                    <td>{dateTime(tx.at)}</td>
-                    <td class="mono">{tx.session_no ? String(tx.session_no).padStart(3, '0') : '—'}</td>
-                    <td>
-                      {tx.frame} · {tx.package}
-                    </td>
-                    <td>
-                      {PAY_METHOD_LABEL[tx.method]}
-                      {tx.voucher_code && <small class="mono"> {tx.voucher_code}</small>}
-                      {tx.staff_confirmed === false && <small> · tanpa PIN</small>}
-                    </td>
-                    <td class="num">{formatRupiah(tx.price)}</td>
-                    <td class="num">
-                      {tx.share_code && (
-                        <button class="icon-btn" title="Tampilkan QR unduhan" aria-label="Tampilkan QR unduhan" onClick={() => setQrFor(tx)}>
-                          <QrIcon />
-                        </button>
-                      )}
-                    </td>
-                  </tr>
+                <option value="">Semua cara bayar</option>
+                {METHODS.map((option) => (
+                  <option key={option} value={option}>
+                    {PAY_METHOD_LABEL[option]}
+                  </option>
                 ))}
-              </tbody>
-            </table>
+              </select>
+            </label>
           </div>
-        )}
-        {load.data && <Pager offset={offset} limit={PAGE_SIZE} total={load.data.total} onChange={setOffset} />}
-      </section>
+          {queued > 0 && <p class="banner">{queued} sesi terakhir belum terkirim ke server, jadi belum muncul di daftar ini.</p>}
+        </section>
+
+        <section class={`panel span ${load.loading ? 'busy' : ''}`}>
+          {load.error && <p class="banner err">Daftar transaksi butuh internet. {load.error}</p>}
+          {!load.data && !load.error && <div class="spinner" />}
+          {load.data?.rows.length === 0 && <p class="hint">Belum ada transaksi pada pilihan ini.</p>}
+          {load.data && load.data.rows.length > 0 && (
+            <div class="table-wrap">
+              <table class="table">
+                <thead>
+                  <tr>
+                    <th>Waktu</th>
+                    <th>No.</th>
+                    <th>Frame · pilihan</th>
+                    <th>Cara bayar</th>
+                    <th class="num">Harga</th>
+                    <th class="num">QR</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {load.data.rows.map((tx) => (
+                    <tr key={tx.id}>
+                      <td>{dateTime(tx.at)}</td>
+                      <td class="mono">{tx.session_no ? String(tx.session_no).padStart(3, '0') : '—'}</td>
+                      {/* The one column that may take two lines, so the table fits an upright tablet without scrolling sideways. */}
+                      <td class="wrap">
+                        {tx.frame} · {tx.package}
+                      </td>
+                      <td>
+                        {PAY_METHOD_LABEL[tx.method]}
+                        {tx.voucher_code && <small class="mono"> {tx.voucher_code}</small>}
+                        {tx.staff_confirmed === false && <small> · tanpa PIN</small>}
+                      </td>
+                      <td class="num">{formatRupiah(tx.price)}</td>
+                      <td class="num">
+                        {tx.share_code && (
+                          <button class="icon-btn" title="Tampilkan QR unduhan" aria-label="Tampilkan QR unduhan" onClick={() => setQrFor(tx)}>
+                            <QrIcon />
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {load.data && <Pager offset={offset} limit={PAGE_SIZE} total={load.data.total} onChange={setOffset} />}
+        </section>
+      </CardFlow>
       {qrFor?.share_code && <ShareQrDialog code={qrFor.share_code} sessionAt={qrFor.at} onClose={() => setQrFor(null)} />}
-    </CardFlow>
+    </>
   );
 }

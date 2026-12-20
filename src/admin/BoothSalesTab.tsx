@@ -1,7 +1,6 @@
 import '../dashboard/dashboard.css';
 import { useState } from 'preact/hooks';
 import { DayChart, Shares } from '../dashboard/Overview';
-import { Tile } from '../dashboard/ui';
 import { dayKey, daysBack, groupTotals, seriesByDay, total } from '../dashboard/stats';
 import { useLoad } from '../dashboard/ui';
 import { fetchBoothStats, outboxStore, pairingStore } from '../lib/cloud/device';
@@ -9,6 +8,18 @@ import { logStore, PAY_METHOD_LABEL, startOfToday, totalsSince } from '../lib/lo
 import { formatRupiah } from '../lib/settings';
 import { useStore } from '../lib/store';
 import { CardFlow } from '../ui/CardFlow';
+import { RefreshIcon } from '../ui/icons';
+
+/** One headline number: what it counts, the amount, and a line of detail. */
+function Stat({ label, value, note }: { label: string; value: string; note: string }) {
+  return (
+    <div class="stat">
+      <span class="stat-label">{label}</span>
+      <b>{value}</b>
+      <span>{note}</span>
+    </div>
+  );
+}
 
 /** Sales of this tablet only, from the server: the same figures the owner sees for it in the dashboard. */
 export function BoothSalesTab() {
@@ -27,19 +38,22 @@ export function BoothSalesTab() {
   if (!pairing) {
     return (
       <CardFlow>
-        <p class="banner panel span">Sambungkan tablet ini ke dashboard dulu (tab Sambungan) untuk melihat penjualannya.</p>
+        <section class="panel span">
+          <p class="banner">Sambungkan tablet ini ke dashboard dulu (tab Sambungan) untuk melihat penjualannya.</p>
+        </section>
       </CardFlow>
     );
   }
 
   const header = (
     <section class="panel span">
-      <div class="row">
-        <div class="grow">
+      <div class="card-head">
+        <div>
           <h2>Penjualan {pairing.name}</h2>
-          <p class="hint">Hanya sesi dari tablet ini. Omzet menghitung QRIS dan tunai; voucher dan sesi gratis Rp0.</p>
+          <p class="muted">Hanya sesi dari tablet ini. Omzet menghitung QRIS dan tunai; voucher dan sesi gratis Rp0.</p>
         </div>
         <button class="btn small" onClick={load.reload}>
+          <RefreshIcon size={16} />
           {load.loading ? 'Memuat…' : 'Muat ulang'}
         </button>
       </div>
@@ -79,20 +93,21 @@ export function BoothSalesTab() {
   return (
     <CardFlow>
       {header}
-      {load.error && <p class="banner err panel span">{load.error}</p>}
-
-      <div class="tiles panel span" style={{ padding: 0 }}>
-        <Tile label="Hari ini" value={formatRupiah(todayTotals.revenue)} note={`${todayTotals.sessions} sesi · ${todayTotals.prints} lembar`} />
-        <Tile label="7 hari" value={formatRupiah(weekTotals.revenue)} note={`${weekTotals.sessions} sesi`} />
-        <Tile label="Bulan ini" value={formatRupiah(monthTotals.revenue)} note={`${monthTotals.sessions} sesi`} />
-      </div>
+      <section class="panel span">
+        {load.error && <p class="banner err">{load.error}</p>}
+        <div class="stats">
+          <Stat label="Hari ini" value={formatRupiah(todayTotals.revenue)} note={`${todayTotals.sessions} sesi · ${todayTotals.prints} lembar`} />
+          <Stat label="7 hari" value={formatRupiah(weekTotals.revenue)} note={`${weekTotals.sessions} sesi`} />
+          <Stat label="Bulan ini" value={formatRupiah(monthTotals.revenue)} note={`${monthTotals.sessions} sesi`} />
+        </div>
+      </section>
 
       <section class="panel span">
-        <div class="row">
-          <h2 class="grow">Omzet per hari</h2>
-          <div class="chips tight">
+        <div class="card-head">
+          <h2>Omzet per hari</h2>
+          <div class="seg inline" role="group" aria-label="Rentang hari">
             {([7, 30] as const).map((option) => (
-              <button key={option} class={`chip ${range === option ? 'on' : ''}`} onClick={() => setRange(option)}>
+              <button key={option} type="button" class={range === option ? 'on' : ''} aria-pressed={range === option} onClick={() => setRange(option)}>
                 {option} hari
               </button>
             ))}

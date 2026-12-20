@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { jakartaTimestamp, signRequest, stateFromStatus, verifyNotification } from '../supabase/functions/_shared/doku.ts';
 import { handleCancel, handleCreate, handleNotify, handleStatus, handleSweep, readEnv, type Env } from '../supabase/functions/_shared/handlers.ts';
 import { handleDokuSetup } from '../supabase/functions/_shared/setup.ts';
+import { handleSubscription } from '../supabase/functions/_shared/subscription.ts';
 
 const keys = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const PKCS8 = keys.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
@@ -46,8 +47,11 @@ function world() {
     saved: null as null | { doku: Record<string, unknown>; sealed: string; updated_at: string },
     /** Titip saldo: the franchise chose to take QRIS through the platform's own DOKU account, so new charges are marked for it. */
     wallet: false,
+    /** A booth's package order, as sub_begin left it. */
+    order: null as null | Record<string, any>,
   };
   let token = 0;
+  const mayOrder = (user: unknown) => user === ADMIN_USER || user === SUPER_USER;
 
   const fetchFn = async (url: string, init: RequestInit): Promise<Response> => {
     const headers = init.headers as Record<string, string>;
@@ -73,7 +77,30 @@ function world() {
         state.saved = null;
         return new Response('', { status: 200 });
       }
-      if (name === 'payment_account') return reply(200, args.p_partner_ref === 'FS1' && state.payment ? { franchise_id: FRANCHISE, wallet: state.payment.wallet } : null);
+      if (name === 'payment_account') {
+        if (args.p_partner_ref === 'HS1' && state.order) return reply(200, { franchise_id: FRANCHISE, wallet: true, subscription: true });
+        return reply(200, args.p_partner_ref === 'FS1' && state.payment ? { franchise_id: FRANCHISE, wallet: state.payment.wallet } : null);
+      }
+      if (name === 'sub_order_get') return reply(200, args.p_id === ORDER && state.order && mayOrder(args.p_user) ? state.order : { error: 'not-found' });
+      if (name === 'sub_order_open') {
+        const open = state.order && args.p_device === BOOTH && mayOrder(args.p_user) && state.order.status === 'pending' && state.order.provider_ref;
+        return reply(200, open ? state.order : null);
+      }
+      if (name === 'sub_attach') {
+        if (state.order!.status === 'pending') Object.assign(state.order!, { provider_ref: args.p_provider_ref, qr: args.p_qr });
+        return new Response('', { status: 200 });
+      }
+      if (name === 'sub_settle' || name === 'sub_settle_by_ref') {
+        const order = state.order!;
+        if (name === 'sub_settle_by_ref' && (args.p_invoice !== 'HS1' || args.p_amount !== order.amount)) return reply(200, null);
+        const status = name === 'sub_settle' ? args.p_status : 'paid';
+        // Like the database: an open order takes any ending; a closed one only turns paid, and the package is given once.
+        if (order.status === 'pending' || (status === 'paid' && order.status !== 'paid')) {
+          state.settled.push(`paket:${status}`);
+          Object.assign(order, { status, until: status === 'paid' ? '2026-12-17T05:20:00Z' : null });
+        }
+        return reply(200, { status: order.status, until: order.until });
+      }
       if (name === 'svc_can_access') return reply(200, args.p_franchise === FRANCHISE && (args.p_user === ADMIN_USER || args.p_user === SUPER_USER));
       if (name === 'svc_is_superadmin') return reply(200, args.p_user === SUPER_USER);
       if (name === 'payment_attach') {
@@ -141,7 +168,7 @@ function world() {
     if (path === '/snap-adapter/b2b/v1.0/qr/qr-mpm-query') {
       // The connection test asks about a QR that does not exist.
       if (request.originalReferenceNo === 'TES-KONEKSI') return reply(404, { responseCode: '4045101', responseMessage: 'Transaction Not Found' });
-      expect(request).toEqual({ originalReferenceNo: 'DOKU-9', originalPartnerReferenceNo: 'FS1', serviceCode: '47', merchantId: '4455' });
+      expect(request).toEqual({ originalReferenceNo: 'DOKU-9', originalPartnerReferenceNo: state.order?.provider_ref ? 'HS1' : 'FS1', serviceCode: '47', merchantId: '4455' });
       return reply(200, { responseCode: '2004700', latestTransactionStatus: state.paidAtDoku ? '00' : '03' });
     }
     if (path === '/snap-adapter/b2b/v1.0/qr/qr-expire') {
@@ -157,6 +184,8 @@ function world() {
 const ADMIN_USER = '22222222-2222-4222-8222-222222222222';
 const SUPER_USER = '33333333-3333-4333-8333-333333333333';
 const OTHER_USER = '44444444-4444-4444-8444-444444444444';
+const ORDER = '55555555-5555-4555-8555-555555555555';
+const BOOTH = '66666666-6666-4666-8666-666666666666';
 
 const NOON = new Date('2026-11-17T05:00:00Z');
 let clock = NOON;
@@ -656,5 +685,115 @@ describe('doku-setup', () => {
     expect((await handleDokuSetup({ action: 'clear', franchise_id: FRANCHISE }, 'jwt-super', env(), fetchFn, now)).body).toEqual({ ok: true });
     expect(state.saved).toBeNull();
     expect(await get()).toMatchObject({ source: 'server' });
+  });
+});
+
+describe('a booth package', () => {
+  /** An order as the database opens it: the price is the database's, and it may be paid for an hour. */
+  const order = (minutes = 60) => ({
+    id: ORDER, invoice_no: 'HS1', device_id: BOOTH, device_name: 'Booth Kafe', device_code: 'XK2BJY', plan_id: '1-bulan', plan_name: '1 Bulan',
+    days: 30, normal: 50000, amount: 45000, status: 'pending', provider_ref: null, qr: null,
+    expires_at: new Date(clock.getTime() + minutes * 60_000).toISOString(), paid_at: null, until: null, created_at: clock.toISOString(),
+  });
+  const call = (fetchFn: Parameters<typeof handleSubscription>[3], input: Record<string, unknown>, bearer = 'jwt-admin', settings = env()) =>
+    handleSubscription(input, bearer, settings, fetchFn, now).then((reply) => reply.body);
+
+  it('gets its QRIS on the platform account, for the price and the time the order has, and only once', async () => {
+    const { state, fetchFn } = world();
+    state.order = order();
+    const first = await call(fetchFn, { action: 'pay', order_id: ORDER, amount: 1 });
+    expect(first).toMatchObject({ status: 'pending', qr: '00020101021226...6304ABCD', amount: 45000, invoice_no: 'HS1' });
+    // DOKU's own number stays on the server.
+    expect(first).not.toHaveProperty('provider_ref');
+    expect(state.generated).toHaveLength(1);
+    expect(state.generated[0]).toMatchObject({ partnerReferenceNo: 'HS1', amount: { value: '45000.00', currency: 'IDR' }, merchantId: '4455' });
+    expect(state.generated[0].validityPeriod).toBe(jakartaTimestamp(new Date(state.order.expires_at)));
+    // Asked again (a double tap, a window opened twice), the same QR comes back.
+    expect(await call(fetchFn, { action: 'pay', order_id: ORDER })).toMatchObject({ status: 'pending', qr: '00020101021226...6304ABCD' });
+    expect(state.generated).toHaveLength(1);
+  });
+
+  it('switches the booth on once DOKU says it is paid, and says until when', async () => {
+    const { state, fetchFn } = world();
+    state.order = order();
+    await call(fetchFn, { action: 'pay', order_id: ORDER });
+    expect(await call(fetchFn, { action: 'status', order_id: ORDER })).toMatchObject({ status: 'pending' });
+    state.paidAtDoku = true;
+    expect(await call(fetchFn, { action: 'status', order_id: ORDER })).toMatchObject({ status: 'paid', until: '2026-12-17T05:20:00Z', qr: null });
+    expect(await call(fetchFn, { action: 'status', order_id: ORDER })).toMatchObject({ status: 'paid' });
+    expect(state.settled).toEqual(['paket:paid']);
+  });
+
+  it('is only for an account of that franchise', async () => {
+    const { state, fetchFn } = world();
+    state.order = order();
+    expect(await call(fetchFn, { action: 'pay', order_id: ORDER }, 'jwt-lain')).toEqual({ error: 'not-found' });
+    expect(await call(fetchFn, { action: 'status', order_id: ORDER }, 'jwt-lain')).toEqual({ error: 'not-found' });
+    expect(await call(fetchFn, { action: 'resume', device_id: BOOTH }, 'jwt-lain')).toEqual({ status: 'none' });
+    expect(await call(fetchFn, { action: 'pay', order_id: ORDER }, '')).toEqual({ error: 'signed-out' });
+    expect(await call(fetchFn, { action: 'pay', order_id: 'bukan-id' })).toEqual({ error: 'bad-request' });
+    expect(await call(fetchFn, { action: 'hapus', order_id: ORDER })).toEqual({ error: 'bad-request' });
+    expect(state.generated).toHaveLength(0);
+  });
+
+  it('closes an order whose hour is over instead of making a QR nobody has time to pay', async () => {
+    const { state, fetchFn } = world();
+    state.order = order(0.5);
+    expect(await call(fetchFn, { action: 'pay', order_id: ORDER })).toMatchObject({ status: 'expired', qr: null });
+    expect(state.generated).toHaveLength(0);
+  });
+
+  it('closes an unpaid QR at DOKU when its time is up', async () => {
+    const { state, fetchFn } = world();
+    state.order = order();
+    await call(fetchFn, { action: 'pay', order_id: ORDER });
+    clock = new Date(clock.getTime() + 61 * 60_000);
+    expect(await call(fetchFn, { action: 'status', order_id: ORDER })).toMatchObject({ status: 'expired' });
+    expect(state.expired).toHaveLength(1);
+  });
+
+  it('leaves the order open while the platform has no DOKU keys, and while DOKU cannot be reached', async () => {
+    const { state, fetchFn } = world();
+    state.order = order();
+    expect(await call(fetchFn, { action: 'pay', order_id: ORDER }, 'jwt-admin', env({ DOKU_CLIENT_ID: '' }))).toMatchObject({ error: 'not-configured' });
+    expect(state.order.status).toBe('pending');
+    await call(fetchFn, { action: 'pay', order_id: ORDER });
+    state.paidAtDoku = true;
+    state.dokuDown = true;
+    expect(await call(fetchFn, { action: 'status', order_id: ORDER })).toMatchObject({ status: 'pending' });
+    expect(state.order.status).toBe('pending');
+    state.dokuDown = false;
+    expect(await call(fetchFn, { action: 'status', order_id: ORDER })).toMatchObject({ status: 'paid' });
+  });
+
+  it('picks a payment back up after its window was closed: still waiting, or paid in the meantime', async () => {
+    const { state, fetchFn } = world();
+    state.order = order();
+    // Nothing to pick up before a QR was made.
+    expect(await call(fetchFn, { action: 'resume', device_id: BOOTH })).toEqual({ status: 'none' });
+    await call(fetchFn, { action: 'pay', order_id: ORDER });
+    expect(await call(fetchFn, { action: 'resume', device_id: BOOTH })).toMatchObject({ status: 'pending', id: ORDER, qr: '00020101021226...6304ABCD' });
+    state.paidAtDoku = true;
+    expect(await call(fetchFn, { action: 'resume', device_id: BOOTH })).toMatchObject({ status: 'paid', until: '2026-12-17T05:20:00Z' });
+    expect(await call(fetchFn, { action: 'resume', device_id: BOOTH })).toEqual({ status: 'none' });
+  });
+
+  it('is switched on by DOKU\'s own notification too, signed with the platform\'s key and for the right amount', async () => {
+    const { state, fetchFn } = world();
+    state.order = order();
+    await call(fetchFn, { action: 'pay', order_id: ORDER });
+    const sign = (raw: string, secret = SECRET) => {
+      const digest = createHash('sha256').update(raw).digest('base64');
+      const text = `Client-Id:${CLIENT}\nRequest-Id:r-1\nRequest-Timestamp:2026-11-17T05:00:00Z\nRequest-Target:/functions/v1/doku-notify\nDigest:${digest}`;
+      return new Headers({ 'Client-Id': CLIENT, 'Request-Id': 'r-1', 'Request-Timestamp': '2026-11-17T05:00:00Z', Signature: `HMACSHA256=${createHmac('sha256', secret).update(text).digest('base64')}` });
+    };
+    const message = (amount: number) => JSON.stringify({ order: { invoice_number: 'HS1', amount }, transaction: { status: 'SUCCESS' } });
+    expect((await handleNotify(sign(message(45000), 'kunci-penipu'), message(45000), env(), fetchFn, now)).status).toBe(401);
+    expect((await handleNotify(sign(message(1)), message(1), env(), fetchFn, now)).status).toBe(200);
+    expect(state.order.status).toBe('pending');
+    expect((await handleNotify(sign(message(45000)), message(45000), env(), fetchFn, now)).status).toBe(200);
+    expect(state.order).toMatchObject({ status: 'paid', until: '2026-12-17T05:20:00Z' });
+    // The session payments of the same franchise were not touched.
+    expect(state.settled).toEqual(['paket:paid']);
   });
 });

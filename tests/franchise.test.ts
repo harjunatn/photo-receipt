@@ -125,6 +125,16 @@ describe('subscription as a tablet counts it', () => {
     expect(subscriptionState({ ...paid, graceDays: 0 }, noon('2026-11-21'))).toBe('expired');
   });
 
+  it('runs a booth on its own package to the minute it ends, whatever the franchise\'s date says', () => {
+    const own = { active: true, paidUntil: null, graceDays: 7, perBooth: true, boothUntil: '2026-11-20T05:00:00+00:00' };
+    expect(subscriptionState(own, new Date('2026-11-20T04:59:59Z'))).toBe('active');
+    expect(subscriptionState(own, new Date('2026-11-20T05:00:00Z'))).toBe('expired');
+    expect(subscriptionState({ ...own, boothUntil: null }, noon('2026-11-20'))).toBe('expired');
+    expect(subscriptionState({ ...own, active: false }, new Date('2026-11-20T04:00:00Z'))).toBe('suspended');
+    // What a tablet remembered before packages existed still counts the franchise's date.
+    expect(subscriptionState({ ...paid, boothUntil: null }, noon('2026-11-20'))).toBe('active');
+  });
+
   it('has no end without a date, is stopped at once when suspended, and runs before the first sync', () => {
     expect(subscriptionState({ active: true, paidUntil: null, graceDays: 7 }, noon('2099-01-01'))).toBe('active');
     expect(subscriptionState({ ...paid, active: false }, noon('2026-11-01'))).toBe('suspended');

@@ -1,0 +1,665 @@
+/*
+ * Buying a booth's package: four small windows over the page (packages, invoice, payment method,
+ * QRIS) and the state they end in. The dashboard's own dark green, one step lighter than its cards
+ * so a window stands off the page behind it.
+ */
+
+.pk-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 40px 20px;
+  overflow-y: auto;
+  background: rgb(4 8 7 / 0.6);
+  animation: fade 0.18s;
+}
+
+.pk {
+  --pk-line: #2c3b36;
+  --pk-edge: #33443e;
+  --pk-muted: #a5b1ac;
+  --pk-text: #f2f6f4;
+  --pk-light: #eef3f1;
+  --pk-dark: #0b1210;
+  width: 100%;
+  max-width: 440px;
+  /* In the middle when there is room, from the top when the window is taller than the screen. */
+  margin: auto 0;
+  border: 1px solid var(--pk-edge);
+  border-radius: 20px;
+  background: #161f1c;
+  box-shadow: 0 30px 80px rgb(0 0 0 / 0.5);
+  color: var(--pk-text);
+  font-size: 14px;
+  overflow: hidden;
+}
+
+.pk.wide {
+  max-width: 560px;
+}
+
+.pk.narrow {
+  max-width: 400px;
+}
+
+.pk:focus {
+  outline: none;
+}
+
+.pk-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 20px 22px;
+  border-bottom: 1px solid var(--pk-line);
+}
+
+.pk-head.plain {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.pk-head.middle {
+  align-items: center;
+}
+
+.pk-title {
+  font-family: var(--display);
+  font-size: 19px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.pk-sub {
+  margin-top: 4px;
+  color: var(--pk-muted);
+  font-size: 13px;
+}
+
+.pk-close {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 1px solid #3d4f48;
+  border-radius: 10px;
+  background: #1e2925;
+  color: var(--pk-text);
+}
+
+.pk-close:hover {
+  background: #26332e;
+}
+
+.pk-close:focus-visible,
+.pk-plan:focus-visible,
+.pk-method:focus-visible,
+.pk-btn:focus-visible {
+  outline: 2px solid #5fe0bd;
+  outline-offset: 2px;
+}
+
+.pk-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 20px 22px;
+}
+
+.pk-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 12px;
+  padding: 14px 22px;
+  border-top: 1px solid var(--pk-line);
+  background: #131b18;
+  color: var(--pk-muted);
+  font-size: 12px;
+}
+
+.pk-promo {
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: #1a2a17;
+  color: #c7f05a;
+  font-weight: 600;
+}
+
+/* ---------- Packages ---------- */
+
+.pk-plans {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.pk-plan {
+  min-height: 104px;
+  padding: 14px;
+  border: 2px solid #34453f;
+  border-radius: 14px;
+  background: #1c2622;
+  color: var(--pk-text);
+  text-align: left;
+  transition:
+    border-color 0.15s,
+    transform 0.12s;
+}
+
+.pk-plan:hover:not(:disabled) {
+  border-color: #5fe0bd;
+}
+
+.pk-plan:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.pk-plan:disabled {
+  opacity: 0.55;
+}
+
+.pk-plan.best {
+  border-color: var(--pk-light);
+  background: var(--pk-light);
+  color: var(--pk-dark);
+}
+
+.pk-plan-name {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-weight: 600;
+}
+
+.pk-plan-name span:first-child {
+  white-space: nowrap;
+}
+
+.pk-best {
+  padding: 2px 5px;
+  border-radius: 5px;
+  background: var(--pk-dark);
+  color: #5fe0bd;
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  white-space: nowrap;
+}
+
+.pk-old {
+  min-height: 1.5em;
+  margin-top: 8px;
+  color: #9aa7a2;
+  font-size: 12px;
+  text-decoration: line-through;
+  text-decoration-color: #ff7b72;
+}
+
+.pk-plan.best .pk-old {
+  color: #5b6964;
+}
+
+.pk-price {
+  margin-top: 2px;
+  font-family: var(--display);
+  font-size: 21px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.pk-label {
+  margin-bottom: 10px;
+  color: #c9d3cf;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+}
+
+.pk-includes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pk-includes li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border: 1px solid #34453f;
+  border-radius: 999px;
+  background: #1f2a26;
+  color: var(--pk-light);
+  font-size: 12px;
+}
+
+.pk-includes svg {
+  flex: none;
+  color: #22c39a;
+}
+
+/* ---------- Invoice ---------- */
+
+.pk-top {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 26px 24px 0;
+  color: var(--pk-muted);
+  text-align: center;
+}
+
+.pk-amount {
+  color: var(--pk-text);
+  font-family: var(--display);
+  font-size: 34px;
+  font-weight: 700;
+  line-height: 1.15;
+}
+
+.pk-amount.small {
+  font-size: 30px;
+}
+
+.pk-badge {
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  margin-top: 10px;
+  border-radius: 50%;
+  background: var(--pk-light);
+  color: #0d6b50;
+}
+
+.pk-badge.wait {
+  background: #2a2413;
+  color: #f5b83d;
+}
+
+.pk-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+}
+
+.pk-rows.boxed {
+  padding: 14px 16px;
+  border: 1px solid var(--pk-line);
+  border-radius: 14px;
+}
+
+.pk-rows div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.pk-rows dt {
+  color: var(--pk-muted);
+}
+
+.pk-rows dd {
+  margin: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.pk-rows .struck {
+  color: var(--pk-muted);
+  text-decoration: line-through;
+}
+
+.pk-rows .total {
+  padding-top: 10px;
+  border-top: 1px solid var(--pk-line);
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.pk-rows .total dt {
+  color: var(--pk-text);
+}
+
+.pk-rows.plain .total {
+  padding-top: 0;
+  border-top: 0;
+  font-size: 14px;
+}
+
+.pk-btn {
+  width: 100%;
+  min-height: 48px;
+  padding: 12px 14px;
+  border: 0;
+  border-radius: 12px;
+  background: linear-gradient(90deg, #22d3c5, #1ee08a);
+  color: #062019;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.pk-btn:hover:not(:disabled) {
+  filter: brightness(1.07);
+}
+
+.pk-btn:disabled {
+  background: #2a3632;
+  color: var(--pk-muted);
+}
+
+.pk-btn.ghost {
+  border: 1px solid #3d4f48;
+  background: transparent;
+  color: var(--pk-light);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.pk-btn.ghost:hover:not(:disabled) {
+  background: #1e2925;
+  filter: none;
+}
+
+.pk-btn.light {
+  background: var(--pk-light);
+  color: var(--pk-dark);
+}
+
+/* ---------- Payment method ---------- */
+
+.pk-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.pk-brand i {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: 1px solid #3d4f48;
+  border-radius: 50%;
+  color: #5fe0bd;
+  font-size: 12px;
+  font-style: normal;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+
+.pk-order {
+  color: #c9d3cf;
+}
+
+.pk-heading {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.pk-methods {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.pk-method {
+  padding: 14px;
+  border: 2px solid #34453f;
+  border-radius: 14px;
+  background: #1c2622;
+  color: var(--pk-text);
+  text-align: left;
+}
+
+.pk-method:hover {
+  border-color: #5fe0bd;
+}
+
+.pk-method b {
+  display: block;
+  margin-top: 10px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.pk-method small {
+  display: block;
+  margin-top: 2px;
+  color: var(--pk-muted);
+  font-size: 12px;
+}
+
+.pk-method.on {
+  border-color: var(--pk-light);
+  background: var(--pk-light);
+  color: var(--pk-dark);
+}
+
+.pk-method.on small {
+  color: #4f5d58;
+}
+
+.pk-qris-mark {
+  display: inline-block;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--pk-dark);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+}
+
+.pk-note {
+  margin: 0;
+  color: #8f9c97;
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: center;
+}
+
+.pk-error {
+  margin: 0;
+  padding: 10px 14px;
+  border: 1px solid #5a2a2a;
+  border-radius: 12px;
+  background: #241312;
+  color: #ff9d95;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+/* ---------- QRIS ---------- */
+
+.pk-qr {
+  margin: 16px 22px 0;
+  border: 1px solid var(--pk-line);
+  border-radius: 16px;
+  overflow: hidden;
+}
+
+.pk-qr-state {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--pk-line);
+  color: var(--pk-muted);
+  font-size: 12px;
+}
+
+.pk-qr-state b {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--pk-text);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.pk-qr-state b::before {
+  content: '';
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #f5b83d;
+}
+
+.pk-qr-code {
+  display: flex;
+  justify-content: center;
+  padding: 18px;
+}
+
+.pk-qr-code svg {
+  display: block;
+  width: min(100%, 228px);
+  height: auto;
+  border-radius: 14px;
+  background: #fff;
+}
+
+.pk-qr-banks {
+  padding: 12px 16px;
+  border-top: 1px solid var(--pk-line);
+  background: #131b18;
+  color: var(--pk-muted);
+  font-size: 12px;
+  text-align: center;
+}
+
+.pk-qr-banks b {
+  display: block;
+  margin-top: 6px;
+  color: var(--pk-light);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.pk-steps {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  color: #c9d3cf;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.pk-loading {
+  display: flex;
+  justify-content: center;
+  padding: 44px 0;
+}
+
+/* ---------- Booth Saya: the card of one booth ---------- */
+
+/* No package, or one that ran out: red, so it is not read as one more grey label. */
+html.dashboard .tag.sub-off {
+  border-color: #5a2a2a;
+  background: #241312;
+  color: #ff7b72;
+}
+
+/* The one button that costs money sits apart, at the end of the row. */
+.device-actions .push {
+  margin-left: auto;
+}
+
+@media (max-width: 520px) {
+  .pk-overlay {
+    padding: 16px 12px;
+  }
+
+  .pk-plans {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .pk-head,
+  .pk-body,
+  .pk-foot {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+
+  .pk-qr {
+    margin-left: 16px;
+    margin-right: 16px;
+  }
+
+  .device-actions .push {
+    width: 100%;
+    margin-left: 0;
+  }
+}
+
+/* ---------- Pengaturan platform: the list of packages ---------- */
+
+.plan-table th,
+.plan-table td {
+  padding: 8px 6px;
+  vertical-align: middle;
+}
+
+.plan-table th:first-child,
+.plan-table td:first-child {
+  padding-left: 0;
+}
+
+.plan-table th:last-child,
+.plan-table td:last-child {
+  padding-right: 0;
+}
+
+/* Days, and the two prices: as wide as their numbers, so six columns fit a card without scrolling. */
+.plan-table td:nth-child(2) {
+  width: 72px;
+}
+
+.plan-table td:nth-child(3),
+.plan-table td:nth-child(4) {
+  width: 112px;
+}
+
+.plan-table input[type='text'] {
+  width: 100%;
+  min-width: 64px;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--d-input-line, var(--line));
+  border-radius: 10px;
+  background: var(--d-input, var(--page));
+  color: inherit;
+  outline: none;
+}
+
+.plan-table input[type='text']:focus {
+  border-color: var(--accent);
+}
+
+.plan-table input[type='checkbox'] {
+  width: 22px;
+  height: 22px;
+  accent-color: var(--accent);
+}
+
+.plan-table td:first-child input {
+  min-width: 96px;
+}

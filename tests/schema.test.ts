@@ -167,7 +167,7 @@ describe('schema', () => {
     await fresh.exec(SCHEMA);
     const tables = await fresh.query<{ tablename: string }>(`select tablename from pg_tables where schemaname = 'public' order by 1`);
     expect(tables.rows.map((row) => row.tablename)).toEqual([
-      'ai_edits', 'ai_examples', 'devices', 'finance_users', 'frames', 'franchise_secrets', 'franchises', 'group_admins', 'group_franchises', 'members', 'payments', 'payouts', 'platform', 'shares', 'superadmins', 'temp_passwords', 'transactions', 'vouchers', 'wallet_banks',
+      'ai_edits', 'ai_examples', 'devices', 'finance_users', 'frames', 'franchise_secrets', 'franchises', 'group_admins', 'group_franchises', 'members', 'payments', 'payouts', 'platform', 'shares', 'sub_orders', 'superadmins', 'temp_passwords', 'transactions', 'vouchers', 'wallet_banks',
     ]);
     const left = await fresh.query(`select proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and proname in ('is_owner', 'claim_owner')`);
     expect(left.rows).toHaveLength(0);
@@ -1245,6 +1245,157 @@ describe('subscription', () => {
     expect(await state()).toBe('active');
     await setPaidUntil(null);
     expect(await state()).toBe('active');
+  });
+});
+
+describe('booth packages', () => {
+  const perBooth = (on: boolean) => asUser(OWNER, () => one('select admin_franchise_per_booth($1, $2) r', [franchiseB, on]));
+  const sync = async () => (await one(`select device_sync($1) r`, [tokenB])).subscription;
+  const booth = async () => (await rows(`select id, name, sub_until from devices where token_hash = token_hash($1)`, [tokenB]))[0];
+  const service = <T>(work: () => Promise<T>) => asRole('service_role', work);
+
+  it('offer the promo price while the promo runs and the normal price after it, in an order the owner can change', async () => {
+    await asUser(BUDI, async () => {
+      const offer = await one('select sub_plans() r');
+      expect(offer.promo).toBe(true);
+      expect(offer.promo_until).toBe('2027-02-28');
+      expect(offer.plans.map((plan: Row) => [plan.id, plan.days, plan.normal, plan.price])).toEqual([
+        ['harian', 1, 15000, 10000], ['mingguan', 7, 30000, 25000], ['1-bulan', 30, 50000, 45000],
+        ['3-bulan', 90, 135000, 120000], ['6-bulan', 180, 250000, 225000], ['12-bulan', 365, 450000, 425000],
+      ]);
+      // The list is the platform owner's to change, and the saved column is not readable around the functions.
+      expect(await one('select admin_sub_plans() r')).toEqual({ error: 'forbidden' });
+      expect(await one(`select admin_save_sub_plans('[]'::jsonb, null) r`)).toEqual({ error: 'forbidden' });
+      await expect(db.query('select subscription from platform')).rejects.toThrow(/permission denied/);
+    });
+    await asUser(OWNER, async () => {
+      const plans = [
+        { id: 'bulanan', name: 'Bulanan', days: 30, normal: 60000, promo: 40000, active: true },
+        { id: 'tahunan', name: 'Tahunan', days: 365, normal: 500000, promo: 600000, active: true },
+        { id: 'lama', name: 'Lama', days: 3, normal: 9000, promo: null, active: false },
+      ];
+      // The promo ended yesterday: everything is back at its normal price.
+      expect(await one(`select admin_save_sub_plans($1::jsonb, (now() at time zone 'Asia/Jakarta')::date - 1) r`, [JSON.stringify(plans)])).toEqual({ ok: true });
+      let offer = await one('select sub_plans() r');
+      expect(offer.promo).toBe(false);
+      expect(offer.plans.map((plan: Row) => [plan.id, plan.price])).toEqual([['bulanan', 60000], ['tahunan', 500000]]);
+      // With no end date the promo price holds; one that is not cheaper than the normal price is no promo.
+      expect(await one(`select admin_save_sub_plans($1::jsonb, null) r`, [JSON.stringify(plans)])).toEqual({ ok: true });
+      offer = await one('select sub_plans() r');
+      expect(offer.plans.map((plan: Row) => [plan.id, plan.price])).toEqual([['bulanan', 40000], ['tahunan', 500000]]);
+      expect((await one('select admin_sub_plans() r')).plans).toHaveLength(3);
+      for (const bad of [[{ id: 'x', name: '', days: 1, normal: 5000 }], [{ id: 'x', name: 'X', days: 0, normal: 5000 }], [{ id: 'x', name: 'X', days: 1, normal: 5 }],
+                         [{ id: 'x', name: 'X', days: 1, normal: 5000 }, { id: 'x', name: 'Y', days: 2, normal: 6000 }], { plans: [] }]) {
+        expect(await one(`select admin_save_sub_plans($1::jsonb, null) r`, [JSON.stringify(bad)])).toEqual({ error: 'bad-request' });
+      }
+    });
+  });
+
+  it('are only sold where the platform owner switched them on, and then decide alone whether the booth runs', async () => {
+    const device = await booth();
+    await asUser(BUDI, async () => {
+      expect(await one('select admin_franchise_per_booth($1, true) r', [franchiseB])).toEqual({ error: 'forbidden' });
+      expect(await one('select sub_begin($1, $2) r', [device.id, 'bulanan'])).toEqual({ error: 'not-per-booth' });
+      expect(await one('select sub_overview($1) r', [franchiseB])).toMatchObject({ per_booth: false, until: { [device.id]: null } });
+    });
+    // The franchise's own subscription is fine, and still the booth stops: from now on only its package counts.
+    expect((await sync()).state).toBe('active');
+    expect(await perBooth(true)).toEqual({ ok: true });
+    const stopped = await sync();
+    expect(stopped).toMatchObject({ state: 'expired', per_booth: true, booth_until: null, grace_days: 0, paid_until: '2000-01-01' });
+    expect((await service(() => one(`select payment_begin($1, 'satu') r`, [tokenB]))).error).toBe('subscription');
+    expect(await one(`select device_redeem_voucher($1, 'APA-SAJA') r`, [tokenB])).toEqual({ status: 'subscription' });
+    await asUser(BUDI, async () => {
+      // The franchise itself is not "expired": nothing to renew there, the packages are per booth.
+      expect(await one('select franchise_status($1) r', [franchiseB])).toMatchObject({ state: 'active', per_booth: true, paid_until: null });
+      // An admin cannot hand a booth a package by writing the date.
+      await expect(db.query(`update devices set sub_until = now() + interval '1 year' where id = $1`, [device.id])).rejects.toThrow(/permission denied/);
+    });
+    // The other franchise is not touched.
+    expect((await one(`select device_sync($1) r`, [tokenA])).subscription).toMatchObject({ state: 'active', per_booth: false, booth_until: null });
+  });
+
+  it('are ordered at the server\'s price by the franchise\'s own admin, and switch the booth on exactly once when paid', async () => {
+    const device = await booth();
+    let order: Row = {};
+    await asUser(ANI, async () => {
+      // Another franchise's admin cannot order for this booth.
+      expect(await one('select sub_begin($1, $2) r', [device.id, 'bulanan'])).toEqual({ error: 'forbidden' });
+    });
+    await asUser(BUDI, async () => {
+      expect(await one('select sub_begin($1, $2) r', [device.id, 'lama'])).toEqual({ error: 'no-plan' });
+      order = await one('select sub_begin($1, $2) r', [device.id, 'bulanan']);
+      expect(order).toMatchObject({ status: 'pending', plan_name: 'Bulanan', days: 30, normal: 60000, amount: 40000, device_name: device.name, qr: null });
+      expect(order.invoice_no).toMatch(/^HS\d{6}[0-9A-F]{8}$/);
+      expect(Date.parse(order.expires_at) - Date.parse(order.now)).toBe(60 * 60_000);
+      // The dashboard reads its own orders, without DOKU's numbers or the QR; it cannot write them, nor settle one.
+      expect((await rows('select invoice_no, amount, status from sub_orders')).map((row) => row.amount)).toEqual([40000]);
+      await expect(db.query('select qr_content from sub_orders')).rejects.toThrow(/permission denied/);
+      await expect(db.query(`update sub_orders set status = 'paid'`)).rejects.toThrow(/permission denied/);
+      await expect(db.query(`select sub_settle($1, 'paid', '{}'::jsonb)`, [order.id])).rejects.toThrow(/permission denied/);
+    });
+    await asUser(ANI, async () => expect(await rows('select 1 from sub_orders')).toHaveLength(0));
+
+    await service(async () => {
+      // Edge Functions hand an order only to an account of its franchise.
+      expect(await one('select sub_order_get($1, $2) r', [ANI, order.id])).toEqual({ error: 'not-found' });
+      expect((await one('select sub_order_get($1, $2) r', [BUDI, order.id])).invoice_no).toBe(order.invoice_no);
+      expect(await one('select sub_order_open($1, $2) r', [BUDI, device.id])).toBeNull();
+      await db.query(`select sub_attach($1, 'DOKU-1', 'isi-qr', '{}'::jsonb)`, [order.id]);
+      expect(await one('select sub_order_open($1, $2) r', [BUDI, device.id])).toMatchObject({ id: order.id, qr: 'isi-qr', provider_ref: 'DOKU-1' });
+      expect(await one('select sub_order_open($1, $2) r', [ANI, device.id])).toBeNull();
+      // DOKU's notification finds the order by its invoice number, on the platform's account.
+      expect(await one('select payment_account($1) r', [order.invoice_no])).toEqual({ franchise_id: franchiseB, wallet: true, subscription: true });
+      expect(await one(`select sub_settle_by_ref($1, 1, '{}'::jsonb) r`, [order.invoice_no])).toBeNull();
+      const paid = await one(`select sub_settle_by_ref($1, 40000, '{}'::jsonb) r`, [order.invoice_no]);
+      expect(paid.status).toBe('paid');
+      // Paid twice over (the notification and the dashboard asking at the same moment) gives one package, not two.
+      expect(await one(`select sub_settle($1, 'paid', '{}'::jsonb) r`, [order.id])).toEqual(paid);
+      expect(await one(`select sub_settle($1, 'expired', '{}'::jsonb) r`, [order.id])).toEqual(paid);
+    });
+    const days = async () => (Date.parse((await booth()).sub_until) - Date.now()) / 86_400_000;
+    expect(await days()).toBeGreaterThan(29.99);
+    expect(await days()).toBeLessThan(30.01);
+    expect(await sync()).toMatchObject({ state: 'active', per_booth: true });
+    expect((await service(() => one(`select payment_begin($1, 'satu') r`, [tokenB]))).amount).toBe(20000);
+
+    // A second package is added behind the first; one that ran out starts from now. An order closed as
+    // expired whose money still came in is honoured.
+    const again = await asUser(BUDI, () => one('select sub_begin($1, $2) r', [device.id, 'bulanan']));
+    // An order is only "waiting for money" once its QRIS exists, and until it is closed: that is what the
+    // dashboard asks about again when it opens.
+    const open = async () => (await asUser(BUDI, () => one('select sub_overview($1) r', [franchiseB]))).open;
+    expect(await open()).toEqual([]);
+    await service(() => db.query(`select sub_attach($1, 'DOKU-2', 'isi-qr', '{}'::jsonb)`, [again.id]));
+    expect(await open()).toEqual([device.id]);
+    await service(async () => {
+      expect((await one(`select sub_settle($1, 'expired', '{}'::jsonb) r`, [again.id])).status).toBe('expired');
+      expect((await one(`select sub_settle($1, 'paid', '{}'::jsonb) r`, [again.id])).status).toBe('paid');
+    });
+    expect(await open()).toEqual([]);
+    expect(await days()).toBeGreaterThan(59.99);
+    expect(await days()).toBeLessThan(60.01);
+    await db.query(`update devices set sub_until = now() - interval '2 hours' where id = $1`, [device.id]);
+    expect((await sync()).state).toBe('expired');
+    const late = await asUser(BUDI, () => one('select sub_begin($1, $2) r', [device.id, 'bulanan']));
+    await service(() => one(`select sub_settle($1, 'paid', '{}'::jsonb) r`, [late.id]));
+    expect(await days()).toBeGreaterThan(29.99);
+    expect(await days()).toBeLessThan(30.01);
+    await asUser(GINA, async () => expect(await one('select sub_begin($1, $2) r', [device.id, 'bulanan'])).toEqual({ error: 'forbidden' }));
+  });
+
+  it('go back to the franchise\'s own subscription when the platform owner switches them off, and stop with a suspended franchise', async () => {
+    const device = await booth();
+    await db.query(`update devices set sub_until = null where id = $1`, [device.id]);
+    expect((await sync()).state).toBe('expired');
+    await asUser(OWNER, () => one(`select admin_save_franchise($1, 'Booth Budi', false, null, null) r`, [franchiseB]));
+    expect((await sync()).state).toBe('suspended');
+    await asUser(BUDI, async () => expect(await one('select sub_begin($1, $2) r', [device.id, 'bulanan'])).toEqual({ error: 'suspended' }));
+    await asUser(OWNER, () => one(`select admin_save_franchise($1, 'Booth Budi', true, null, null) r`, [franchiseB]));
+    expect(await perBooth(false)).toEqual({ ok: true });
+    expect(await sync()).toMatchObject({ state: 'active', per_booth: false, booth_until: null, paid_until: null, grace_days: 7 });
+    // Back to the list the app starts with, for whatever runs after this.
+    await db.exec(`update platform set subscription = '{}'::jsonb`);
   });
 });
 

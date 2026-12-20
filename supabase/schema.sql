@@ -33,6 +33,10 @@ create table if not exists public.platform (
   superadmin_claimed_at timestamptz
 );
 alter table public.platform add column if not exists superadmin_claimed_at timestamptz;
+-- Paket langganan booth: { "plans": [...], "promoUntil": "YYYY-MM-DD" | null }. Kosong = daftar bawaan
+-- (sub_default_plans). Kolom tersendiri, bukan bagian dari config, supaya dashboard versi lama yang menyimpan
+-- config tidak ikut menghapusnya. Dibaca dan diubah hanya lewat fungsi sub_plans dan admin_*_sub_plans.
+alter table public.platform add column if not exists subscription jsonb not null default '{}'::jsonb;
 insert into public.platform (id) values (1) on conflict (id) do nothing;
 -- Nilai awal, sama dengan bawaan di aplikasi, supaya tablet, dashboard dan halaman unduh tamu memakai
 -- nilai yang sama sebelum superadmin mengubahnya di Pengaturan platform.
@@ -79,6 +83,10 @@ alter table public.franchises add column if not exists wallet_enabled boolean no
 -- superadmin bisa mematikannya untuk franchise yang memakai mereknya sendiri. Tabletnya lalu menerima baris
 -- kosong, sehingga struk, video slideshow, dan versi korannya tercetak tanpa baris itu.
 alter table public.franchises add column if not exists receipt_line boolean not null default true;
+-- Paket per booth: tanggal langganan franchise (paid_until) tidak dipakai; tiap booth berjalan selama paketnya
+-- sendiri (devices.sub_until) masih berlaku. Paketnya dibeli admin franchise dari menu Booth Saya. Hanya
+-- superadmin yang menyalakannya, per franchise.
+alter table public.franchises add column if not exists per_booth boolean not null default false;
 alter table public.franchises add column if not exists wallet_blocked boolean not null default false;
 alter table public.franchises add column if not exists wallet_agreed_at timestamptz;
 alter table public.franchises add column if not exists wallet_agreed_by uuid;
@@ -213,6 +221,9 @@ create table if not exists public.devices (
   created_at timestamptz not null default now()
 );
 create index if not exists devices_franchise on public.devices (franchise_id);
+-- Paket langganan booth ini berlaku sampai saat ini. Hanya dipakai di franchise dengan paket per booth, dan
+-- hanya diubah oleh sub_settle (pembayaran paket yang lunas), tidak pernah dari dashboard.
+alter table public.devices add column if not exists sub_until timestamptz;
 
 create or replace function public.device_before_insert()
 returns trigger
@@ -257,6 +268,37 @@ alter table public.payments add column if not exists fee_doku int not null defau
 alter table public.payments add column if not exists fee_platform int not null default 0;
 create index if not exists payments_franchise on public.payments (franchise_id, created_at desc);
 create index if not exists payments_wallet on public.payments (franchise_id, paid_at desc) where wallet and status = 'paid';
+
+-- Pesanan paket langganan satu booth. Dibayar lewat QRIS ke akun DOKU platform; begitu lunas, sub_settle
+-- memperpanjang devices.sub_until. Dibuat oleh sub_begin, selebihnya hanya diubah Edge Functions.
+create table if not exists public.sub_orders (
+  id uuid primary key default gen_random_uuid(),
+  franchise_id uuid not null references public.franchises (id) on delete cascade,
+  device_id uuid references public.devices (id) on delete set null,
+  device_name text not null,
+  device_code text not null,
+  plan_id text not null,
+  plan_name text not null,
+  days int not null check (days between 1 and 3660),
+  -- Harga normal paket itu saat dipesan, dan yang benar-benar ditagih (harga promo kalau sedang berlaku).
+  normal_price int not null check (normal_price > 0),
+  amount int not null check (amount > 0),
+  -- pending: menunggu dibayar · paid: lunas · expired: waktunya habis · failed: QR gagal dibuat/ditolak
+  status text not null default 'pending' check (status in ('pending', 'paid', 'expired', 'failed')),
+  -- Nomor invoice, yang juga menjadi nomor referensi kita di DOKU.
+  invoice_no text not null unique,
+  provider_ref text,
+  qr_content text,
+  expires_at timestamptz not null,
+  paid_at timestamptz,
+  -- Sampai kapan paket booth itu berlaku sesudah pembayaran ini.
+  until_after timestamptz,
+  created_by uuid,
+  detail jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now()
+);
+create index if not exists sub_orders_franchise on public.sub_orders (franchise_id, created_at desc);
+create index if not exists sub_orders_device on public.sub_orders (device_id, created_at desc);
 
 -- Rekening tujuan pencairan saldo satu franchise, diisi admin franchise itu sendiri.
 create table if not exists public.wallet_banks (
@@ -516,6 +558,28 @@ as $$
   end;
 $$;
 
+-- Keadaan satu booth. Di franchise dengan paket per booth: berjalan selama paket booth itu sendiri masih
+-- berlaku, tanpa masa tenggang. Di franchise lain: mengikuti langganan franchisenya.
+create or replace function public.booth_state(p_active boolean, p_paid_until date, p_grace int, p_per_booth boolean, p_sub_until timestamptz)
+returns text
+language sql stable
+as $$
+  select case
+    when not p_active then 'suspended'
+    when coalesce(p_per_booth, false) then case when p_sub_until is not null and p_sub_until > now() then 'active' else 'expired' end
+    else public.franchise_state(p_active, p_paid_until, p_grace)
+  end;
+$$;
+
+-- Tanggal langganan yang berlaku bagi franchise itu sendiri: dengan paket per booth tidak ada, karena yang
+-- dihitung paket tiap booth.
+create or replace function public.franchise_paid_until(p_paid_until date, p_per_booth boolean)
+returns date
+language sql immutable
+as $$
+  select case when coalesce(p_per_booth, false) then null else p_paid_until end;
+$$;
+
 -- Siapa akun ini bagi dashboard. Di pemasangan yang masih kosong, akun pertama yang masuk menjadi
 -- superadmin. Klaim itu hanya terjadi sekali: begitu tercatat di platform.superadmin_claimed_at, ia
 -- tidak terbuka lagi walaupun tabel superadmins kosong, dan tidak pernah berlaku kalau sudah ada franchise.
@@ -614,6 +678,7 @@ alter table public.devices enable row level security;
 alter table public.transactions enable row level security;
 alter table public.vouchers enable row level security;
 alter table public.payments enable row level security;
+alter table public.sub_orders enable row level security;
 alter table public.shares enable row level security;
 alter table public.ai_edits enable row level security;
 alter table public.ai_examples enable row level security;
@@ -627,7 +692,7 @@ alter table public.temp_passwords enable row level security;
 revoke all on public.platform, public.superadmins, public.franchises, public.members, public.finance_users, public.franchise_secrets,
               public.devices, public.transactions, public.vouchers, public.payments, public.shares, public.frames,
               public.ai_edits, public.ai_examples, public.wallet_banks, public.payouts, public.group_admins, public.group_franchises,
-              public.temp_passwords
+              public.temp_passwords, public.sub_orders
   from anon, authenticated;
 
 -- Platform: semua akun membaca; hanya superadmin mengubah.
@@ -815,9 +880,13 @@ begin
     'franchise', jsonb_build_object('id', f.id, 'name', f.name),
     'subscription', jsonb_build_object(
       'active', f.active,
-      'paid_until', f.paid_until,
-      'grace_days', grace,
-      'state', franchise_state(f.active, f.paid_until, grace)
+      -- Tablet versi lama hanya mengenal tanggal franchise. Untuk paket per booth ia menerima hari terakhir
+      -- paket booth ini, tanpa masa tenggang, supaya ikut berhenti; tablet versi baru memakai booth_until.
+      'paid_until', case when f.per_booth then coalesce((d.sub_until at time zone 'Asia/Jakarta')::date, date '2000-01-01') else f.paid_until end,
+      'grace_days', case when f.per_booth then 0 else grace end,
+      'per_booth', f.per_booth,
+      'booth_until', case when f.per_booth then d.sub_until end,
+      'state', booth_state(f.active, f.paid_until, grace, f.per_booth, d.sub_until)
     ),
     'frames_version', (
       select coalesce(max(updated_at)::text, '') || '#' || count(*)
@@ -918,7 +987,7 @@ begin
     return jsonb_build_object('status', 'unpaired');
   end if;
   select * into f from franchises where id = d.franchise_id;
-  if franchise_state(f.active, f.paid_until, grace_days()) in ('expired', 'suspended') then
+  if booth_state(f.active, f.paid_until, grace_days(), f.per_booth, d.sub_until) in ('expired', 'suspended') then
     return jsonb_build_object('status', 'subscription');
   end if;
   update vouchers
@@ -1029,6 +1098,8 @@ grant execute on function public.platform_public() to anon, authenticated;
 revoke execute on function public.token_hash(text) from public, anon, authenticated;
 revoke execute on function public.new_device_code() from public, anon, authenticated;
 revoke execute on function public.franchise_state(boolean, date, int) from public, anon, authenticated;
+revoke execute on function public.booth_state(boolean, date, int, boolean, timestamptz) from public, anon, authenticated;
+revoke execute on function public.franchise_paid_until(date, boolean) from public, anon, authenticated;
 revoke execute on function public.enforce_quota() from public, anon, authenticated;
 revoke execute on function public.device_before_insert() from public, anon, authenticated;
 revoke execute on function public.touch_updated_at() from public, anon, authenticated;
@@ -1082,8 +1153,9 @@ begin
     return jsonb_build_object('error', 'not-found');
   end if;
   return jsonb_build_object(
-    'id', f.id, 'name', f.name, 'active', f.active, 'paid_until', f.paid_until, 'grace_days', grace,
-    'state', franchise_state(f.active, f.paid_until, grace),
+    'id', f.id, 'name', f.name, 'active', f.active, 'paid_until', franchise_paid_until(f.paid_until, f.per_booth), 'grace_days', grace,
+    'state', franchise_state(f.active, franchise_paid_until(f.paid_until, f.per_booth), grace),
+    'per_booth', f.per_booth,
     'today', (now() at time zone 'Asia/Jakarta')::date,
     -- Menu Dompet tampil selama titip saldo menyala, atau masih ada riwayatnya.
     'wallet', f.wallet_enabled or exists (select 1 from payments p where p.franchise_id = f.id and p.wallet)
@@ -1190,8 +1262,9 @@ begin
   end if;
   return jsonb_build_object('today', (now() at time zone 'Asia/Jakarta')::date, 'grace_days', grace, 'franchises', coalesce((
     select jsonb_agg(jsonb_build_object(
-      'id', f.id, 'name', f.name, 'active', f.active, 'paid_until', f.paid_until,
-      'state', franchise_state(f.active, f.paid_until, grace), 'created_at', f.created_at,
+      'id', f.id, 'name', f.name, 'active', f.active, 'paid_until', franchise_paid_until(f.paid_until, f.per_booth),
+      'state', franchise_state(f.active, franchise_paid_until(f.paid_until, f.per_booth), grace), 'per_booth', f.per_booth,
+      'created_at', f.created_at,
       'devices', (select count(*) from devices d where d.franchise_id = f.id),
       'devices_online', (select count(*) from devices d where d.franchise_id = f.id and d.last_seen_at > now() - interval '3 minutes'),
       'last_seen_at', (select max(d.last_seen_at) from devices d where d.franchise_id = f.id),
@@ -1219,7 +1292,7 @@ begin
     select jsonb_agg(jsonb_build_object(
       'id', d.id, 'name', d.name, 'frames', d.frames, 'active', d.active, 'status', d.status,
       'paired', d.token_hash is not null, 'paired_at', d.paired_at, 'last_seen_at', d.last_seen_at,
-      'settings_at', d.settings_at, 'created_at', d.created_at
+      'settings_at', d.settings_at, 'created_at', d.created_at, 'sub_until', d.sub_until
     ) order by d.created_at)
     from devices d where d.franchise_id = p_franchise
   ), '[]'::jsonb));
@@ -1293,7 +1366,8 @@ begin
   return jsonb_build_object('today', (now() at time zone 'Asia/Jakarta')::date, 'grace_days', grace, 'franchises', coalesce((
     select jsonb_agg(jsonb_build_object(
       'id', f.id, 'name', f.name, 'active', f.active, 'paid_until', f.paid_until, 'note', f.note,
-      'state', franchise_state(f.active, f.paid_until, grace), 'created_at', f.created_at,
+      'state', franchise_state(f.active, franchise_paid_until(f.paid_until, f.per_booth), grace), 'per_booth', f.per_booth,
+      'created_at', f.created_at,
       'ai_enabled', f.ai_enabled, 'ai_monthly_limit', f.ai_monthly_limit, 'receipt_line', f.receipt_line,
       'wallet_enabled', f.wallet_enabled, 'wallet_blocked', f.wallet_blocked, 'wallet_agreed_at', f.wallet_agreed_at,
       'wallet_available', wallet_available(f.id),
@@ -1624,7 +1698,7 @@ begin
     return jsonb_build_object('error', 'unpaired');
   end if;
   select * into f from franchises where id = d.franchise_id;
-  if franchise_state(f.active, f.paid_until, grace_days()) in ('expired', 'suspended') then
+  if booth_state(f.active, f.paid_until, grace_days(), f.per_booth, d.sub_until) in ('expired', 'suspended') then
     return jsonb_build_object('error', 'subscription');
   end if;
   cfg := f.config;
@@ -1733,7 +1807,11 @@ create or replace function public.payment_account(p_partner_ref text)
 returns jsonb
 language sql stable security definer set search_path = public
 as $$
-  select jsonb_build_object('franchise_id', franchise_id, 'wallet', wallet) from payments where partner_ref = p_partner_ref;
+  select coalesce(
+    (select jsonb_build_object('franchise_id', franchise_id, 'wallet', wallet) from payments where partner_ref = p_partner_ref),
+    -- Paket langganan booth selalu dibayar ke akun DOKU platform, seperti titip saldo.
+    (select jsonb_build_object('franchise_id', franchise_id, 'wallet', true, 'subscription', true) from sub_orders where invoice_no = p_partner_ref)
+  );
 $$;
 
 -- Menutup tagihan berdasarkan nomor referensi kita, untuk pemberitahuan dari penyedia pembayaran.
@@ -2423,3 +2501,358 @@ grant execute on function public.admin_payouts() to authenticated;
 grant execute on function public.admin_payout_settle(uuid, boolean, text) to authenticated;
 grant execute on function public.wallet_choose(uuid, boolean) to authenticated;
 grant execute on function public.admin_franchise_wallet_allow(uuid, boolean) to authenticated;
+
+-- ---------------------------------------------------------------- paket langganan per booth
+--
+-- Franchise dengan per_booth menyala tidak memakai tanggal langganan franchise: tiap booth berjalan selama
+-- paketnya sendiri berlaku. Admin franchise memilih paket di menu Booth Saya, membayarnya dengan QRIS ke
+-- akun DOKU platform, dan begitu lunas booth itu langsung aktif. Harga selalu dihitung di sini, tidak
+-- pernah diambil dari dashboard.
+
+-- Daftar paket sebelum superadmin mengubahnya di Pengaturan platform.
+create or replace function public.sub_default_plans()
+returns jsonb
+language sql immutable
+as $$
+  select '[
+    {"id": "harian",   "name": "Harian",   "days": 1,   "normal": 15000,  "promo": 10000,  "active": true},
+    {"id": "mingguan", "name": "Mingguan", "days": 7,   "normal": 30000,  "promo": 25000,  "active": true},
+    {"id": "1-bulan",  "name": "1 Bulan",  "days": 30,  "normal": 50000,  "promo": 45000,  "active": true},
+    {"id": "3-bulan",  "name": "3 Bulan",  "days": 90,  "normal": 135000, "promo": 120000, "active": true},
+    {"id": "6-bulan",  "name": "6 Bulan",  "days": 180, "normal": 250000, "promo": 225000, "active": true},
+    {"id": "12-bulan", "name": "12 Bulan", "days": 365, "normal": 450000, "promo": 425000, "active": true}
+  ]'::jsonb;
+$$;
+
+-- Daftar paket seperti tersimpan (dengan harga promo dan yang dimatikan), dan sampai kapan promonya.
+-- promo_until kosong = harga promo berlaku tanpa batas waktu.
+create or replace function public.sub_saved_plans()
+returns jsonb
+language sql stable security definer set search_path = public
+as $$
+  select case
+    when jsonb_typeof(subscription -> 'plans') = 'array' then jsonb_build_object(
+      'plans', subscription -> 'plans',
+      'promo_until', case when (subscription ->> 'promoUntil') ~ '^\d{4}-\d{2}-\d{2}$' then subscription ->> 'promoUntil' end)
+    else jsonb_build_object('plans', sub_default_plans(), 'promo_until', '2027-02-28')
+  end
+  from platform where id = 1;
+$$;
+
+-- Paket yang bisa dibeli sekarang, dengan harga yang berlaku hari ini: harga promo selama promonya belum
+-- lewat, harga normal sesudahnya.
+create or replace function public.sub_plans()
+returns jsonb
+language plpgsql stable security definer set search_path = public
+as $$
+declare
+  saved jsonb := sub_saved_plans();
+  promo_until date := (saved ->> 'promo_until')::date;
+  promo_on boolean := promo_until is null or (now() at time zone 'Asia/Jakarta')::date <= promo_until;
+  list jsonb;
+begin
+  select coalesce(jsonb_agg(jsonb_build_object(
+      'id', p ->> 'id', 'name', p ->> 'name', 'days', (p ->> 'days')::int, 'normal', (p ->> 'normal')::int,
+      'price', case when promo_on and (p ->> 'promo') ~ '^\d+$' and (p ->> 'promo')::int between 1 and (p ->> 'normal')::int - 1
+                    then (p ->> 'promo')::int else (p ->> 'normal')::int end
+    ) order by (p ->> 'days')::int, (p ->> 'normal')::int), '[]'::jsonb)
+    into list
+    from jsonb_array_elements(saved -> 'plans') p
+    where coalesce((p ->> 'active')::boolean, true);
+  return jsonb_build_object(
+    'plans', list,
+    -- Ada paket yang sedang lebih murah daripada harga normalnya, dan sampai kapan.
+    'promo', exists (select 1 from jsonb_array_elements(list) p where (p ->> 'price')::int < (p ->> 'normal')::int),
+    'promo_until', promo_until
+  );
+end;
+$$;
+
+create or replace function public.admin_sub_plans()
+returns jsonb
+language plpgsql stable security definer set search_path = public
+as $$
+begin
+  if not is_superadmin() then
+    return jsonb_build_object('error', 'forbidden');
+  end if;
+  return sub_saved_plans();
+end;
+$$;
+
+-- Menyimpan daftar paket. p_plans: [{ id, name, days, normal, promo (boleh null), active }].
+create or replace function public.admin_save_sub_plans(p_plans jsonb, p_promo_until date)
+returns jsonb
+language plpgsql security definer set search_path = public
+as $$
+declare
+  p jsonb;
+  clean jsonb := '[]'::jsonb;
+  seen text[] := '{}';
+  pid text;
+  normal int;
+  promo int;
+begin
+  if not is_superadmin() then
+    return jsonb_build_object('error', 'forbidden');
+  end if;
+  if jsonb_typeof(p_plans) is distinct from 'array' or jsonb_array_length(p_plans) > 12 then
+    return jsonb_build_object('error', 'bad-request');
+  end if;
+  for p in select value from jsonb_array_elements(p_plans) loop
+    pid := lower(trim(coalesce(p ->> 'id', '')));
+    if pid !~ '^[a-z0-9][a-z0-9-]{0,23}$' or pid = any (seen)
+       or length(trim(coalesce(p ->> 'name', ''))) not between 1 and 24
+       or coalesce(p ->> 'days', '') !~ '^\d{1,4}$' or (p ->> 'days')::int not between 1 and 3660
+       or coalesce(p ->> 'normal', '') !~ '^\d{4,9}$'
+       or ((p ->> 'promo') is not null and (p ->> 'promo') !~ '^\d{4,9}$') then
+      return jsonb_build_object('error', 'bad-request');
+    end if;
+    normal := (p ->> 'normal')::int;
+    promo := (p ->> 'promo')::int;
+    -- Harga promo yang tidak lebih murah daripada harga normal bukan promo.
+    if promo is not null and promo >= normal then
+      promo := null;
+    end if;
+    seen := seen || pid;
+    clean := clean || jsonb_build_object('id', pid, 'name', trim(p ->> 'name'), 'days', (p ->> 'days')::int, 'normal', normal,
+                                         'promo', promo, 'active', coalesce((p ->> 'active')::boolean, true));
+  end loop;
+  update platform set subscription = jsonb_build_object('plans', clean, 'promoUntil', p_promo_until) where id = 1;
+  return jsonb_build_object('ok', true);
+end;
+$$;
+
+-- Menyalakan atau mematikan paket per booth untuk satu franchise. Saat dinyalakan, booth yang belum punya
+-- paket berhenti menerima tamu sampai paketnya dibeli.
+create or replace function public.admin_franchise_per_booth(p_franchise uuid, p_on boolean)
+returns jsonb
+language plpgsql security definer set search_path = public
+as $$
+begin
+  if not is_superadmin() then
+    return jsonb_build_object('error', 'forbidden');
+  end if;
+  if p_on is null then
+    return jsonb_build_object('error', 'bad-request');
+  end if;
+  update franchises set per_booth = p_on where id = p_franchise;
+  if not found then
+    return jsonb_build_object('error', 'not-found');
+  end if;
+  return jsonb_build_object('ok', true);
+end;
+$$;
+
+-- Untuk menu Booth Saya: apakah franchise ini memakai paket per booth, dan sampai kapan paket tiap booth.
+create or replace function public.sub_overview(p_franchise uuid)
+returns jsonb
+language plpgsql stable security definer set search_path = public
+as $$
+declare
+  f franchises;
+begin
+  if not can_view(p_franchise) then
+    return jsonb_build_object('error', 'forbidden');
+  end if;
+  select * into f from franchises where id = p_franchise;
+  if not found then
+    return jsonb_build_object('error', 'not-found');
+  end if;
+  return jsonb_build_object(
+    'per_booth', f.per_booth,
+    'now', now(),
+    'until', coalesce((select jsonb_object_agg(d.id, d.sub_until) from devices d where d.franchise_id = f.id), '{}'::jsonb),
+    -- Booth yang QRIS paketnya sudah dibuat tetapi belum ada kabarnya: dashboard menanyakannya lagi, supaya
+    -- pembayaran yang kabarnya tidak sampai tetap mengaktifkan paketnya.
+    'open', coalesce((select jsonb_agg(distinct so.device_id) from sub_orders so
+      where so.franchise_id = f.id and so.device_id is not null and so.status = 'pending'
+        and so.provider_ref is not null and so.expires_at > now() - interval '1 day'), '[]'::jsonb)
+  );
+end;
+$$;
+
+-- Satu pesanan seperti dashboard dan Edge Function melihatnya. Kode QR-nya hanya ikut selama masih menunggu.
+create or replace function public.sub_order_json(o public.sub_orders)
+returns jsonb
+language sql stable
+as $$
+  select jsonb_build_object(
+    'id', o.id, 'invoice_no', o.invoice_no, 'franchise_id', o.franchise_id, 'device_id', o.device_id,
+    'device_name', o.device_name, 'device_code', o.device_code,
+    'plan_id', o.plan_id, 'plan_name', o.plan_name, 'days', o.days, 'normal', o.normal_price, 'amount', o.amount,
+    'status', o.status, 'provider_ref', o.provider_ref, 'qr', case when o.status = 'pending' then o.qr_content end,
+    'expires_at', o.expires_at, 'paid_at', o.paid_at, 'until', o.until_after, 'created_at', o.created_at, 'now', now()
+  );
+$$;
+
+-- Membuka pesanan untuk satu booth dan satu paket. Dipanggil admin franchise (atau superadmin) dari menu
+-- Booth Saya; QR-nya baru dibuat saat ia melanjutkan ke pembayaran (Edge Function subscription).
+create or replace function public.sub_begin(p_device uuid, p_plan text)
+returns jsonb
+language plpgsql security definer set search_path = public
+as $$
+declare
+  d devices;
+  f franchises;
+  plan jsonb;
+  o sub_orders;
+begin
+  select * into d from devices where id = p_device;
+  if not found or not can_access(d.franchise_id) then
+    return jsonb_build_object('error', 'forbidden');
+  end if;
+  select * into f from franchises where id = d.franchise_id;
+  if not f.active then
+    return jsonb_build_object('error', 'suspended');
+  end if;
+  if not f.per_booth then
+    return jsonb_build_object('error', 'not-per-booth');
+  end if;
+  select value into plan from jsonb_array_elements(sub_plans() -> 'plans') where value ->> 'id' = p_plan limit 1;
+  if plan is null then
+    return jsonb_build_object('error', 'no-plan');
+  end if;
+  -- Rem darurat: satu franchise tidak bisa membuat pesanan tanpa henti.
+  if (select count(*) from sub_orders where franchise_id = f.id and created_at > now() - interval '10 minutes') >= 20 then
+    return jsonb_build_object('error', 'too-many');
+  end if;
+  insert into sub_orders (franchise_id, device_id, device_name, device_code, plan_id, plan_name, days, normal_price, amount,
+                          invoice_no, expires_at, created_by)
+  values (f.id, d.id, d.name, d.code, plan ->> 'id', plan ->> 'name', (plan ->> 'days')::int, (plan ->> 'normal')::int, (plan ->> 'price')::int,
+          'HS' || to_char(now() at time zone 'Asia/Jakarta', 'YYMMDD') || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 8)),
+          now() + interval '60 minutes', auth.uid())
+  returning * into o;
+  return sub_order_json(o);
+end;
+$$;
+
+-- Yang berikut hanya untuk Edge Function subscription dan doku-notify (service role). p_user: akun yang
+-- memanggil Edge Function itu, sudah diperiksa di sana; di sini diperiksa apakah franchise itu miliknya.
+
+create or replace function public.sub_order_get(p_user uuid, p_id uuid)
+returns jsonb
+language plpgsql stable security definer set search_path = public
+as $$
+declare
+  o sub_orders;
+begin
+  select * into o from sub_orders where id = p_id;
+  if not found or not svc_can_access(p_user, o.franchise_id) then
+    return jsonb_build_object('error', 'not-found');
+  end if;
+  return sub_order_json(o);
+end;
+$$;
+
+-- Pesanan terakhir sebuah booth yang QR-nya sudah dibuat dan belum selesai: supaya pembayaran yang sudah
+-- berjalan bisa dilanjutkan (atau dicatat lunas) saat jendelanya dibuka lagi.
+create or replace function public.sub_order_open(p_user uuid, p_device uuid)
+returns jsonb
+language plpgsql stable security definer set search_path = public
+as $$
+declare
+  o sub_orders;
+begin
+  select so.* into o from sub_orders so
+    where so.device_id = p_device and so.status = 'pending' and so.provider_ref is not null
+      and so.expires_at > now() - interval '1 day'
+    order by so.created_at desc limit 1;
+  if not found or not svc_can_access(p_user, o.franchise_id) then
+    return null;
+  end if;
+  return sub_order_json(o);
+end;
+$$;
+
+create or replace function public.sub_attach(p_id uuid, p_provider_ref text, p_qr text, p_detail jsonb)
+returns void
+language sql security definer set search_path = public
+as $$
+  update sub_orders
+    set provider_ref = p_provider_ref, qr_content = p_qr, detail = detail || coalesce(p_detail, '{}'::jsonb)
+    where id = p_id and status = 'pending';
+$$;
+
+-- Menutup pesanan: lunas, kedaluwarsa, atau gagal. Pesanan yang sudah ditutup tidak berubah lagi, kecuali
+-- kedaluwarsa/gagal yang ternyata lunas (uangnya sudah masuk, jadi paketnya tetap diberikan). Paket booth
+-- diperpanjang tepat sekali, di sini: dari akhir paket yang masih berjalan, atau dari sekarang.
+create or replace function public.sub_settle(p_id uuid, p_status text, p_detail jsonb)
+returns jsonb
+language plpgsql security definer set search_path = public
+as $$
+declare
+  o sub_orders;
+  until_now timestamptz;
+begin
+  if p_status not in ('paid', 'expired', 'failed') then
+    raise exception 'status tidak dikenal: %', p_status;
+  end if;
+  update sub_orders
+    set status = p_status,
+        paid_at = case when p_status = 'paid' then now() else paid_at end,
+        detail = detail || coalesce(p_detail, '{}'::jsonb)
+    where id = p_id and (status = 'pending' or (p_status = 'paid' and status in ('expired', 'failed')))
+    returning * into o;
+  if found and p_status = 'paid' then
+    update devices
+      set sub_until = greatest(coalesce(sub_until, now()), now()) + make_interval(days => o.days)
+      where id = o.device_id
+      returning sub_until into until_now;
+    update sub_orders set until_after = until_now where id = o.id returning * into o;
+  end if;
+  if o.id is null then
+    select * into o from sub_orders where id = p_id;
+  end if;
+  return jsonb_build_object('status', o.status, 'until', o.until_after);
+end;
+$$;
+
+-- Menutup pesanan berdasarkan nomor invoice, untuk pemberitahuan dari DOKU. Nominal harus sama.
+create or replace function public.sub_settle_by_ref(p_invoice text, p_amount int, p_detail jsonb)
+returns jsonb
+language plpgsql security definer set search_path = public
+as $$
+declare
+  o sub_orders;
+begin
+  select * into o from sub_orders where invoice_no = p_invoice;
+  if not found or o.amount is distinct from p_amount then
+    return null;
+  end if;
+  return sub_settle(o.id, 'paid', p_detail);
+end;
+$$;
+
+do $$
+declare
+  fn text;
+begin
+  -- Dipanggil dari dashboard oleh akun yang sudah masuk; tiap fungsi memeriksa sendiri siapa pemanggilnya.
+  foreach fn in array array[
+    'sub_plans()', 'admin_sub_plans()', 'admin_save_sub_plans(jsonb, date)', 'admin_franchise_per_booth(uuid, boolean)',
+    'sub_overview(uuid)', 'sub_begin(uuid, text)'
+  ] loop
+    execute format('revoke execute on function public.%s from public, anon', fn);
+    execute format('grant execute on function public.%s to authenticated', fn);
+  end loop;
+  -- Hanya untuk Edge Functions, atau hanya dipakai fungsi lain di sini.
+  foreach fn in array array[
+    'sub_order_get(uuid, uuid)', 'sub_order_open(uuid, uuid)', 'sub_attach(uuid, text, text, jsonb)',
+    'sub_settle(uuid, text, jsonb)', 'sub_settle_by_ref(text, int, jsonb)'
+  ] loop
+    execute format('revoke execute on function public.%s from public, anon, authenticated', fn);
+    execute format('grant execute on function public.%s to service_role', fn);
+  end loop;
+  foreach fn in array array['sub_default_plans()', 'sub_saved_plans()', 'sub_order_json(public.sub_orders)'] loop
+    execute format('revoke execute on function public.%s from public, anon, authenticated', fn);
+  end loop;
+end;
+$$;
+
+-- Pesanan paket: admin franchise membaca miliknya sendiri; ditulis hanya lewat fungsi di atas.
+drop policy if exists tenant_read on public.sub_orders;
+create policy tenant_read on public.sub_orders for select to authenticated
+  using ((select public.is_superadmin()) or franchise_id = (select public.my_franchise()));
+grant select (id, franchise_id, device_id, device_name, device_code, plan_id, plan_name, days, normal_price, amount, status,
+              invoice_no, expires_at, paid_at, until_after, created_at) on public.sub_orders to authenticated;

@@ -32,26 +32,46 @@ export function AreaField(props: FieldProps & { value: string; onChange: (v: str
 }
 
 export function NumberField(
-  props: FieldProps & { value: number; onChange: (v: number) => void; min: number; max: number; step?: number },
+  props: FieldProps & {
+    value: number;
+    onChange: (v: number) => void;
+    min: number;
+    max: number;
+    step?: number;
+    /** The unit, shown inside the field at its right end, e.g. "detik". */
+    unit?: string;
+    /** Draws a hairline above, for a field that follows a list of switches. */
+    divide?: boolean;
+  },
 ) {
+  const input = (
+    <input
+      type="number"
+      inputMode="numeric"
+      value={props.value}
+      min={props.min}
+      max={props.max}
+      step={props.step ?? 1}
+      onChange={(event) => {
+        const parsed = Number(event.currentTarget.value);
+        const value = Number.isFinite(parsed) ? Math.min(props.max, Math.max(props.min, parsed)) : props.value;
+        // Show the value actually stored, e.g. after clamping an out-of-range entry.
+        event.currentTarget.value = String(value);
+        props.onChange(value);
+      }}
+    />
+  );
   return (
-    <label class="field">
+    <label class={`field ${props.divide ? 'divide' : ''}`}>
       <span>{props.label}</span>
-      <input
-        type="number"
-        inputMode="numeric"
-        value={props.value}
-        min={props.min}
-        max={props.max}
-        step={props.step ?? 1}
-        onChange={(event) => {
-          const parsed = Number(event.currentTarget.value);
-          const value = Number.isFinite(parsed) ? Math.min(props.max, Math.max(props.min, parsed)) : props.value;
-          // Show the value actually stored, e.g. after clamping an out-of-range entry.
-          event.currentTarget.value = String(value);
-          props.onChange(value);
-        }}
-      />
+      {props.unit ? (
+        <span class="input-wrap">
+          {input}
+          <span class="unit">{props.unit}</span>
+        </span>
+      ) : (
+        input
+      )}
       {props.hint && <small class="hint">{props.hint}</small>}
     </label>
   );
@@ -68,9 +88,12 @@ export function Slider(
   },
 ) {
   return (
-    <label class="field">
-      <span>
-        {props.label}: <span class="mono">{props.format ? props.format(props.value) : props.value}</span>
+    <label class="field slider">
+      {/* The dashboard shows "Label: value" on one line; the tablet's settings put the value in a pill at the right. */}
+      <span class="slider-head">
+        <span>{props.label}</span>
+        <span class="slider-sep">: </span>
+        <span class="mono value-pill">{props.format ? props.format(props.value) : props.value}</span>
       </span>
       <input
         type="range"
@@ -85,31 +108,37 @@ export function Slider(
   );
 }
 
-export function Check(props: FieldProps & { checked: boolean; onChange: (v: boolean) => void }) {
+/**
+ * An on/off switch. It is a real checkbox underneath, drawn as a switch by the stylesheet.
+ * As a `row` it sits in a list of switches: title on the left, switch on the right, a hairline above.
+ */
+export function Check(props: FieldProps & { checked: boolean; onChange: (v: boolean) => void; row?: boolean }) {
   return (
-    <label class="check">
-      <input type="checkbox" checked={props.checked} onChange={(event) => props.onChange(event.currentTarget.checked)} />
+    <label class={`check ${props.row ? 'check-row' : ''}`}>
+      <input type="checkbox" role="switch" checked={props.checked} onChange={(event) => props.onChange(event.currentTarget.checked)} />
       <span>
         {props.label}
-        {/* Reading the small print with a finger on it must not flip the setting; only the box and its title do. */}
+        {/* Reading the small print with a finger on it must not flip the setting; only the switch and its title do. */}
         {props.hint && <small onClick={(event) => event.preventDefault()}>{props.hint}</small>}
       </span>
     </label>
   );
 }
 
+/** One choice out of a few, side by side. A `value` that is none of the options leaves all of them unpressed. */
 export function Segmented<T extends string | number>(
-  props: FieldProps & { value: T; options: { value: T; label: string }[]; onChange: (v: T) => void },
+  props: FieldProps & { value: T | null; options: { value: T; label: string }[]; onChange: (v: T) => void },
 ) {
   return (
     <div class="field">
       <span>{props.label}</span>
-      <div class="seg">
+      <div class="seg" role="group" aria-label={props.label}>
         {props.options.map((option) => (
           <button
             key={option.value}
             type="button"
             class={option.value === props.value ? 'on' : ''}
+            aria-pressed={option.value === props.value}
             onClick={() => props.onChange(option.value)}
           >
             {option.label}

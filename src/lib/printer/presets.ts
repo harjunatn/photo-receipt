@@ -11,6 +11,24 @@ export const DELIVERY_PRESETS = {
   Stabil: { bleChunk: 100, bleChunkDelayMs: 0, bleWrite: 'auto', bleRate: 2000, bandDelayMs: 30, bandRows: 48 },
 } as const satisfies Record<string, Partial<Settings['printer']>>;
 
+export type DeliveryPreset = keyof typeof DELIVERY_PRESETS;
+
+/** The presets in the order staff are offered them, fastest first. */
+export const DELIVERY_PRESET_NAMES = Object.keys(DELIVERY_PRESETS) as DeliveryPreset[];
+
+/**
+ * Which preset the printer's values are right now, or null when any of the values a preset
+ * sets was changed by hand. Values no preset touches (image format, baud rate) do not count.
+ */
+export function matchingPreset(printer: Partial<Settings['printer']>): DeliveryPreset | null {
+  for (const name of DELIVERY_PRESET_NAMES) {
+    const preset: Partial<Settings['printer']> = DELIVERY_PRESETS[name];
+    const keys = Object.keys(preset) as (keyof Settings['printer'])[];
+    if (keys.every((key) => printer[key] === preset[key])) return name;
+  }
+  return null;
+}
+
 /**
  * A printer that shows up as "…_BLE" as a rule has ordinary Bluetooth too, under the same name
  * without that ending. Returns that name, or null for any other printer.

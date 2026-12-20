@@ -1,5 +1,6 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { completePlatform, DEFAULT_AI_MONTHLY_LIMIT, SUPABASE_KEY, SUPABASE_URL, type OutletConfig, type PlatformConfig, type SubscriptionState } from '../lib/cloud/shared';
+import type { BoothPackages, PackageOrder, PlanOffer, SavedPlan, SavedPlans } from './packages';
 import type { FrameLayout } from '../lib/receipt/custom';
 import type { PayMethod } from '../lib/log';
 import type { VoucherStatus } from '../lib/vouchers';
@@ -160,6 +161,8 @@ export interface FranchiseStatus extends Franchise {
   state: SubscriptionState;
   /** Today's date as the server counts it. */
   today: string;
+  /** Each booth of this franchise runs on a package of its own; the dates above are then empty. */
+  per_booth?: boolean;
   /** Titip saldo is on for this franchise, or it still has a wallet history: the Dompet menu shows. */
   wallet?: boolean;
 }
@@ -257,6 +260,8 @@ export interface FranchiseRow extends Franchise {
   ai_month: number;
   /** The platform's own line at the bottom of this franchise's receipts is printed. On unless the platform owner switched it off. */
   receipt_line: boolean;
+  /** Each booth runs on a package of its own, bought from Booth Saya; the franchise's date is not used. */
+  per_booth: boolean;
   /** Titip saldo: the franchise chose to have its QRIS paid into the platform's DOKU account. */
   wallet_enabled: boolean;
   /** The platform owner stopped titip saldo for this franchise. */
@@ -381,6 +386,17 @@ export interface OwnerApi {
   saveFrame(frame: CustomFrameInput): Promise<void>;
   deleteFrame(id: string): Promise<void>;
   listDevices(): Promise<Device[]>;
+  /** Whether this franchise's booths run on packages of their own, and until when each one's runs. null where the server does not know packages yet. */
+  boothPackages(): Promise<BoothPackages | null>;
+  /** The packages on offer today, at today's prices. */
+  listPlans(): Promise<PlanOffer>;
+  /** Opens an order for one booth and one package; the price is the server's. */
+  beginPackage(deviceId: string, planId: string): Promise<PackageOrder>;
+  /** Makes the order's QRIS (or hands back the one it has). */
+  payPackage(orderId: string): Promise<PackageOrder>;
+  packageStatus(orderId: string): Promise<PackageOrder>;
+  /** The payment a booth still has under way, or one that was paid after its window was closed; null when there is none. */
+  resumePackage(deviceId: string): Promise<PackageOrder | null>;
   createDevice(name: string): Promise<void>;
   updateDevice(id: string, patch: DevicePatch): Promise<void>;
   deleteDevice(id: string): Promise<void>;
@@ -449,6 +465,11 @@ export interface AdminApi extends PayoutApi {
   savePlatform(config: PlatformConfig): Promise<void>;
   /** Shows or hides the platform's line at the bottom of one franchise's receipts. */
   setFranchiseReceiptLine(id: string, shown: boolean): Promise<void>;
+  /** Puts one franchise on packages per booth, or back on its own subscription date. */
+  setFranchisePerBooth(id: string, on: boolean): Promise<void>;
+  /** The packages booths can buy, as kept: with promo prices and the ones switched off. */
+  getPlans(): Promise<SavedPlans>;
+  savePlans(plans: SavedPlan[], promoUntil: string | null): Promise<void>;
   /** Lets one franchise choose titip saldo, or stops it there (which also switches it off). */
   allowFranchiseWallet(id: string, allowed: boolean): Promise<void>;
   /** Admin grup: accounts that watch the franchises picked for them. Returns the new account's id. */
@@ -538,6 +559,13 @@ const FUNCTION_ERRORS: Record<string, string> = {
   'too-soon': 'Belum waktunya mengajukan pencairan lagi.',
   amount: 'Jumlahnya harus lebih dari nol dan tidak melebihi saldo yang tersedia.',
   blocked: 'Titip saldo dihentikan oleh platform untuk franchise ini.',
+  // Paket langganan booth.
+  'not-per-booth': 'Franchise ini tidak memakai paket per booth.',
+  'no-plan': 'Paket itu sudah tidak tersedia. Pilih paket lagi.',
+  'too-many': 'Terlalu banyak pesanan dalam waktu singkat. Coba lagi beberapa menit lagi.',
+  suspended: 'Franchise ini sedang dihentikan oleh pemilik platform.',
+  'not-configured': 'Akun DOKU platform belum siap menerima pembayaran paket. Hubungi pemilik platform.',
+  provider: 'DOKU tidak bisa membuat kode QRIS sekarang. Coba lagi sebentar lagi.',
   // Edit foto AI.
   'no-key': 'API key Gemini belum diisi di server, atau ditolak Google.',
   refused: 'Layanan AI menolak menggambar ini. Coba sekali lagi, atau pakai foto contoh lain.',
@@ -673,6 +701,7 @@ export const READ_ONLY = 'Admin grup hanya bisa melihat. Perubahan dilakukan ole
 const CHANGES = [
   'dokuSave', 'dokuTest', 'dokuClear', 'saveFrame', 'deleteFrame', 'createDevice', 'updateDevice', 'deleteDevice',
   'createVouchers', 'deleteVoucher', 'saveOutlet', 'uploadWelcomeMedia', 'tidyWelcomeMedia', 'walletChoose', 'walletSaveBank', 'walletRequest',
+  'beginPackage', 'payPackage',
 ] as const satisfies readonly (keyof OwnerApi)[];
 
 /**
@@ -811,6 +840,26 @@ export function createSupabaseApi(db: SupabaseClient, account: Account, franchis
         status: device.status ?? {},
         paired: token_hash !== null,
       }));
+    },
+    async boothPackages() {
+      // A server that has not been given packages yet simply has none to show.
+      const reply = await db.rpc('sub_overview', { p_franchise: fid });
+      const data = reply.data as (BoothPackages & { error?: string }) | null;
+      return reply.error || !data || data.error
+        ? null
+        : { per_booth: data.per_booth === true, until: data.until ?? {}, now: data.now, open: Array.isArray(data.open) ? data.open : [] };
+    },
+    async listPlans() {
+      return checked<PlanOffer>(await db.rpc('sub_plans'));
+    },
+    async beginPackage(deviceId, planId) {
+      return checked<PackageOrder>(await db.rpc('sub_begin', { p_device: deviceId, p_plan: planId }));
+    },
+    payPackage: (orderId) => callFunction<PackageOrder>(db, 'subscription', { action: 'pay', order_id: orderId }),
+    packageStatus: (orderId) => callFunction<PackageOrder>(db, 'subscription', { action: 'status', order_id: orderId }),
+    async resumePackage(deviceId) {
+      const reply = await callFunction<PackageOrder | { status: 'none' }>(db, 'subscription', { action: 'resume', device_id: deviceId });
+      return reply.status === 'none' ? null : reply;
     },
     async createDevice(name) {
       // The code and PIN are made by the database.
@@ -1071,6 +1120,7 @@ export function createSupabaseAdminApi(db: SupabaseClient): AdminApi {
           ai_month: Number(row.ai_month) || 0,
           // Shown unless it was switched off: also while the server's schema is older than this page.
           receipt_line: row.receipt_line !== false,
+          per_booth: row.per_booth === true,
           wallet_enabled: row.wallet_enabled === true,
           wallet_blocked: row.wallet_blocked === true,
           wallet_agreed_at: row.wallet_agreed_at ?? null,
@@ -1108,6 +1158,15 @@ export function createSupabaseAdminApi(db: SupabaseClient): AdminApi {
     },
     async setFranchiseReceiptLine(id, shown) {
       checked(await db.rpc('admin_franchise_receipt_line', { p_franchise: id, p_shown: shown }));
+    },
+    async setFranchisePerBooth(id, on) {
+      checked(await db.rpc('admin_franchise_per_booth', { p_franchise: id, p_on: on }));
+    },
+    async getPlans() {
+      return checked<SavedPlans>(await db.rpc('admin_sub_plans'));
+    },
+    async savePlans(plans, promoUntil) {
+      checked(await db.rpc('admin_save_sub_plans', { p_plans: plans, p_promo_until: promoUntil }));
     },
     async allowFranchiseWallet(id, allowed) {
       checked(await db.rpc('admin_franchise_wallet_allow', { p_franchise: id, p_allowed: allowed }));

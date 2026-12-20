@@ -7,6 +7,7 @@ import { toast } from '../ui/components';
 import type { AdminApi, AiExamples, AiStatus } from './api';
 import type { AdminPageProps } from './Dashboard';
 import { redrawPicture } from './pictures';
+import { PlanEditor } from './PlanEditor';
 import { LoadState, PageHead, describe, useLoad } from './ui';
 
 /** The sample photo is kept like a guest's own photo for the AI (session.ts); each example is no bigger than a phone shows it. */
@@ -128,6 +129,8 @@ export function PlatformSettings({ admin }: AdminPageProps) {
           />
           <p class="hint">Tanggal langganan tiap franchise diatur di menu Franchise → Atur.</p>
         </section>
+
+        <PlanEditor admin={admin} />
 
         <section class="panel span">
           <h2>Edit foto AI</h2>

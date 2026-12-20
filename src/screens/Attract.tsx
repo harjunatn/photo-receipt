@@ -1,4 +1,4 @@
-import { useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 import { pairingStore, subscriptionStore } from '../lib/cloud/device';
 import { boothTitle, cloudConfigured, ribbonText, subscriptionState } from '../lib/cloud/shared';
 import { usePrinter } from '../lib/printer/manager';
@@ -55,7 +55,17 @@ export function Attract({ onStart, onAdmin }: Props) {
   const settings = useSettings();
   const printer = usePrinter();
   const pairing = useStore(pairingStore);
-  const subscription = subscriptionState(useStore(subscriptionStore));
+  const subscribed = useStore(subscriptionStore);
+  const subscription = subscriptionState(subscribed);
+  // A booth's own package ends at a minute, not at midnight: look again when it does, so the button goes with it.
+  const [, lookAgain] = useState(0);
+  const endsAt = subscribed?.perBooth && subscribed.boothUntil ? Date.parse(subscribed.boothUntil) : 0;
+  useEffect(() => {
+    const wait = endsAt - Date.now();
+    if (!(wait > 0) || wait > 24 * 3_600_000) return;
+    const timer = setTimeout(() => lookAgain((n) => n + 1), wait + 1000);
+    return () => clearTimeout(timer);
+  }, [endsAt]);
   const hasPrices = settings.packages.some((p) => p.active);
   const state: AttractState = !cloudConfigured
     ? 'unconfigured'
@@ -69,7 +79,17 @@ export function Attract({ onStart, onAdmin }: Props) {
   const title = boothTitle(settings, pairing ? (pairing.franchise ?? '') : null);
   const printerDot = printer.status === 'connected' || printer.status === 'printing' ? 'on' : printer.status === 'connecting' ? 'busy' : '';
 
-  return <AttractView settings={settings} title={title} state={state} printerDot={printerDot} onStart={onStart} onAdmin={onAdmin} />;
+  return (
+    <AttractView
+      settings={settings}
+      title={title}
+      state={state}
+      ownPackage={subscribed?.perBooth === true}
+      printerDot={printerDot}
+      onStart={onStart}
+      onAdmin={onAdmin}
+    />
+  );
 }
 
 /**
@@ -80,6 +100,8 @@ export function AttractView(props: {
   settings: Settings;
   title: string;
   state: AttractState;
+  /** This booth runs on a package of its own, so a stopped booth is told where to switch one on. */
+  ownPackage?: boolean;
   printerDot: '' | 'on' | 'busy';
   onStart: () => void;
   onAdmin: () => void;
@@ -145,7 +167,11 @@ export function AttractView(props: {
         ) : state === 'expired' || state === 'suspended' ? (
           <p class="banner">
             Booth ini sedang tidak menerima tamu. Petugas:{' '}
-            {state === 'expired' ? 'langganan aplikasi sudah berakhir' : 'franchise ini sedang dihentikan'}; hubungi pemilik platform,
+            {state === 'suspended'
+              ? 'franchise ini sedang dihentikan; hubungi pemilik platform,'
+              : props.ownPackage
+                ? 'paket langganan booth ini belum aktif atau sudah berakhir; aktifkan dari dashboard (menu Booth Saya),'
+                : 'langganan aplikasi sudah berakhir; hubungi pemilik platform,'}{' '}
             lalu ketuk ⚙ → <b>Sambungan</b> → Sinkronkan sekarang.
           </p>
         ) : state === 'ready' ? (

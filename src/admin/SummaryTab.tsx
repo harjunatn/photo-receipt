@@ -53,6 +53,8 @@ export function SummaryTab() {
           {printer.kind === 'preview' && <span class="tag warn">Mode simulasi</span>}
           {camera === 'granted' && <span class="tag ok">Kamera: diizinkan</span>}
           {camera === 'prompt' && <span class="tag warn">Kamera: belum diizinkan</span>}
+          {camera === 'denied' && <span class="tag err">Kamera: ditolak</span>}
+          <span class={`tag ${paired ? 'ok' : 'err'}`}>Dashboard: {paired ? 'terpasang' : 'belum terpasang'}</span>
         </div>
         {printer.status === 'disconnected' && <p class="hint">Hubungkan printer di tab Printer sebelum membuka booth.</p>}
         {camera === 'prompt' && (
@@ -67,10 +69,9 @@ export function SummaryTab() {
             tampil layar penuh tanpa bilah alamat.
           </p>
         )}
-        {problems.length === 0 && printer.status !== 'disconnected' && <p class="banner ok">Semua siap. Tekan “Keluar” untuk membuka booth.</p>}
+        {problems.length === 0 && printer.status !== 'disconnected' && <p class="banner ok">Semua siap. Tekan “Ke layar tamu” untuk membuka booth.</p>}
         <p class="hint">Penjualan dan daftar transaksi tablet ini ada di tab Dashboard dan Transaksi.</p>
       </section>
-
     </CardFlow>
   );
 }

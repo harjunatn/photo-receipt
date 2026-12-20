@@ -2,12 +2,13 @@ import { useEffect, useMemo, useState } from 'preact/hooks';
 import { listSessions } from '../lib/db';
 import { samplePhoto } from '../lib/demoScene';
 import { printer, printProblems, usePrinter } from '../lib/printer/manager';
-import { classicName, DELIVERY_PRESETS } from '../lib/printer/presets';
+import { classicName, DELIVERY_PRESET_NAMES, DELIVERY_PRESETS, matchingPreset } from '../lib/printer/presets';
 import { useStore } from '../lib/store';
 import { BLE_MIN_RATE, transportSupported } from '../lib/printer/transports';
 import { composePhotoOnly, composeTestPage, loadReceiptFonts, receiptToBits } from '../lib/receipt/compose';
 import { DEFAULT_SETTINGS, useSettings, type TransportKind } from '../lib/settings';
 import { ReceiptPaper } from '../ui/components';
+import { ChevronDownIcon, ResetIcon, SlidersIcon } from '../ui/icons';
 import { edit, printWithFeedback } from './actions';
 import { Check, NumberField, Segmented, Slider } from './fields';
 import { CardFlow } from '../ui/CardFlow';
@@ -37,6 +38,16 @@ const STATUS_LABEL = {
   connected: 'Terhubung',
   printing: 'Sedang mencetak…',
 };
+
+const DITHER_LABEL = {
+  atkinson: 'Atkinson',
+  'floyd-steinberg': 'Floyd–Steinberg',
+  ordered: 'Pola kotak',
+  threshold: 'Hitam-putih',
+} as const;
+
+const RASTER_MODE_LABEL = { gsv0: 'GS v 0', escstar: 'ESC *' };
+const BLE_WRITE_LABEL = { auto: 'otomatis', 'with-response': 'dengan konfirmasi', 'without-response': 'tanpa konfirmasi' };
 
 export function PrinterTab() {
   const { printer: p } = useSettings();
@@ -74,28 +85,32 @@ export function PrinterTab() {
     await printWithFeedback(receiptToBits(composeTestPage(p.dots, sample), p.raster));
   };
 
+  // The settings few people need stay closed until asked for.
+  const [advanced, setAdvanced] = useState(false);
+  const preset = matchingPreset(p);
+
   return (
     <CardFlow>
       <section class="panel">
-        <h2>Koneksi printer</h2>
+        <div class="card-head">
+          <div>
+            <h2>Koneksi printer</h2>
+            {state.deviceName && <p class="hint mono">{state.deviceName}</p>}
+          </div>
+          <span class={`tag ${linked ? 'ok' : state.status === 'connecting' ? 'warn' : 'err'}`}>{STATUS_LABEL[state.status]}</span>
+        </div>
         <Segmented
           label="Jenis koneksi"
           value={kind}
           options={(['usb', 'bluetooth', 'serial', 'preview'] as const).map((value) => ({ value, label: KIND_LABEL[value] }))}
+          hint={KIND_HINTS[kind]}
           onChange={setKind}
         />
-        <p class="hint">{KIND_HINTS[kind]}</p>
         {!supported && (
           <p class="banner err">
             Browser ini tidak mendukung koneksi tersebut. Pakai Google Chrome di tablet Android atau di komputer.
           </p>
         )}
-        <div class="row">
-          <span class={`tag ${state.status === 'connected' || state.status === 'printing' ? 'ok' : state.status === 'connecting' ? 'warn' : 'err'}`}>
-            {STATUS_LABEL[state.status]}
-          </span>
-          {state.deviceName && <span class="mono">{state.deviceName}</span>}
-        </div>
         {otherLink && (
           <p class="hint">
             Printer masih tersambung lewat {KIND_LABEL[state.kind]}. Tekan Hubungkan untuk beralih ke {KIND_LABEL[kind]}; sambungan
@@ -111,7 +126,7 @@ export function PrinterTab() {
           </p>
         )}
         {linked && <LinkFacts />}
-        <div class="row">
+        <div class="btn-row even">
           {(state.status === 'disconnected' || otherLink) && (
             <button class="btn primary" disabled={!supported} onClick={() => void printer.connect(kind)}>
               Hubungkan
@@ -122,17 +137,19 @@ export function PrinterTab() {
               Putuskan
             </button>
           )}
-          <button class="btn dark" disabled={state.status !== 'connected'} onClick={() => void testPrint()}>
+          <button class="btn" disabled={state.status !== 'connected'} onClick={() => void testPrint()}>
             Tes cetak
           </button>
         </div>
         {kind === 'usb' && (
-          <Check
-            label="Tampilkan semua perangkat USB"
-            hint="Nyalakan jika printer tidak muncul di daftar saat menekan Hubungkan."
-            checked={p.usbShowAll}
-            onChange={(v) => edit((s) => void (s.printer.usbShowAll = v))}
-          />
+          <div class="box">
+            <Check
+              label="Tampilkan semua perangkat USB"
+              hint="Nyalakan jika printer tidak muncul di daftar saat menekan Hubungkan."
+              checked={p.usbShowAll}
+              onChange={(v) => edit((s) => void (s.printer.usbShowAll = v))}
+            />
+          </div>
         )}
       </section>
 
@@ -187,14 +204,16 @@ export function PrinterTab() {
       </section>
 
       <section class="panel span">
-        <h2>Kualitas cetak foto</h2>
-        <p class="hint">
-          Pratinjau di kanan menunjukkan titik-titik yang benar-benar dikirim ke printer. Kertas thermal mencetak lebih
-          gelap daripada layar — kalau hasil asli terlalu gelap, naikkan Kecerahan/Gamma atau turunkan Kepadatan. Ubah
-          satu pengaturan, lalu Tes cetak.
-        </p>
-        <div class="admin-grid" style={{ margin: 0 }}>
-          <div class="panel" style={{ boxShadow: 'none' }}>
+        <div>
+          <h2>Kualitas cetak foto</h2>
+          <p class="hint" style={{ maxWidth: '820px', marginTop: '6px' }}>
+            Pratinjau di kanan menunjukkan titik-titik yang benar-benar dikirim ke printer. Kertas thermal mencetak lebih gelap
+            daripada layar — kalau hasil asli terlalu gelap, naikkan Kecerahan/Gamma atau turunkan Kepadatan. Ubah satu
+            pengaturan, lalu Tes cetak.
+          </p>
+        </div>
+        <div class="quality">
+          <div class="quality-controls">
             <Slider label="Kecerahan" value={p.raster.brightness} min={-50} max={50} onChange={(v) => edit((s) => void (s.printer.raster.brightness = v))} />
             <Slider label="Kontras" value={p.raster.contrast} min={-50} max={50} onChange={(v) => edit((s) => void (s.printer.raster.contrast = v))} />
             <Slider
@@ -231,85 +250,107 @@ export function PrinterTab() {
             <Segmented
               label="Pola titik (dither)"
               value={p.raster.dither}
-              options={[
-                { value: 'atkinson', label: 'Atkinson' },
-                { value: 'floyd-steinberg', label: 'Floyd–Steinberg' },
-                { value: 'ordered', label: 'Pola kotak' },
-                { value: 'threshold', label: 'Hitam-putih' },
-              ]}
+              options={(Object.keys(DITHER_LABEL) as (keyof typeof DITHER_LABEL)[]).map((value) => ({ value, label: DITHER_LABEL[value] }))}
               hint="Atkinson lebih terang dan bersih; Floyd–Steinberg lebih halus tapi cenderung gelap."
               onChange={(dither) => edit((s) => void (s.printer.raster.dither = dither))}
             />
-            <button class="btn small" onClick={() => edit((s) => void (s.printer.raster = structuredClone(DEFAULT_SETTINGS.printer.raster)))}>
-              ↺ Kembalikan ke bawaan
+            <button class="btn block" onClick={() => edit((s) => void (s.printer.raster = structuredClone(DEFAULT_SETTINGS.printer.raster)))}>
+              <ResetIcon size={16} />
+              Kembalikan ke bawaan
             </button>
           </div>
-          <div class="preview-box">
-            <ReceiptPaper bits={preview} />
+          <div class="preview-stage">
+            <div class="paper-sheet">
+              <ReceiptPaper bits={preview} />
+              {/* What the preview was made with, to read back when comparing it with a real print. */}
+              <div class="paper-meta">
+                <span>
+                  {p.paperWidth} mm · {p.dots} titik
+                </span>
+                <span>{DITHER_LABEL[p.raster.dither]}</span>
+              </div>
+            </div>
           </div>
         </div>
       </section>
 
       <section class="panel span">
-        <h2>Lanjutan: kestabilan pengiriman data</h2>
-        <p class="hint">
-          Biarkan bawaan kecuali ada masalah. Cetakan berantakan atau berhenti di tengah (terutama Bluetooth) biasanya
-          hilang dengan mode Stabil.
-        </p>
-        <div class="row">
-          {(['Cepat', 'Sedang (bawaan)', 'Stabil'] as const).map((name) => (
-            <button key={name} class="btn small" onClick={() => edit((s) => Object.assign(s.printer, DELIVERY_PRESETS[name]))}>
-              {name}
-            </button>
-          ))}
+        <div class="card-head advanced-head">
+          <div class="card-title">
+            <span class="icon-box">
+              <SlidersIcon />
+            </span>
+            <div>
+              <h2>Lanjutan: kestabilan pengiriman data</h2>
+              <p class="hint">
+                {preset ?? 'Setelan sendiri'} · {RASTER_MODE_LABEL[p.rasterMode]} · Bluetooth {BLE_WRITE_LABEL[p.bleWrite]}. Ubah hanya
+                kalau cetakan putus atau berantakan.
+              </p>
+            </div>
+          </div>
+          <button class="btn" aria-expanded={advanced} aria-controls="printer-advanced" onClick={() => setAdvanced(!advanced)}>
+            {advanced ? 'Tutup' : 'Lihat'}
+            <ChevronDownIcon />
+          </button>
         </div>
-        <div class="admin-grid" style={{ margin: 0 }}>
-          <Segmented
-            label="Format gambar"
-            value={p.rasterMode}
-            options={[
-              { value: 'gsv0', label: 'GS v 0 (umum)' },
-              { value: 'escstar', label: 'ESC * (printer lama)' },
-            ]}
-            onChange={(mode) => edit((s) => void (s.printer.rasterMode = mode))}
-          />
-          <NumberField label="Baris gambar per kiriman" value={p.bandRows} min={24} max={1024} step={8} onChange={(v) => edit((s) => void (s.printer.bandRows = v))} />
-          <NumberField label="Jeda antar kiriman (ms)" value={p.bandDelayMs} min={0} max={500} onChange={(v) => edit((s) => void (s.printer.bandDelayMs = v))} />
-          <NumberField label="Bluetooth: byte per paket" value={p.bleChunk} min={20} max={512} onChange={(v) => edit((s) => void (s.printer.bleChunk = v))} />
-          <NumberField label="Bluetooth: jeda per paket (ms)" value={p.bleChunkDelayMs} min={0} max={100} onChange={(v) => edit((s) => void (s.printer.bleChunkDelayMs = v))} />
-          <NumberField
-            label="Bluetooth: kecepatan kirim (byte per detik)"
-            hint="Printer Bluetooth membuang data yang datang lebih cepat daripada yang sanggup ia terima, lalu sisa struk keluar sebagai huruf acak. Turunkan kalau itu masih terjadi."
-            value={p.bleRate}
-            min={BLE_MIN_RATE}
-            max={50000}
-            step={500}
-            onChange={(v) => edit((s) => void (s.printer.bleRate = v))}
-          />
-          <Segmented
-            label="Bluetooth: cara kirim"
-            value={p.bleWrite}
-            options={[
-              { value: 'auto', label: 'Otomatis' },
-              { value: 'with-response', label: 'Dengan konfirmasi' },
-              { value: 'without-response', label: 'Tanpa konfirmasi' },
-            ]}
-            onChange={(mode) => edit((s) => void (s.printer.bleWrite = mode))}
-          />
-          <Check
-            label="Bluetooth: pengaman data hilang"
-            hint="Menyisipkan sedikit data kosong setelah tiap potongan gambar, supaya data yang hilang di jalan hanya merusak satu potongan dan sisa struk tetap benar. Matikan hanya kalau muncul celah putih di antara potongan gambar."
-            checked={p.bleGuard}
-            onChange={(v) => edit((s) => void (s.printer.bleGuard = v))}
-          />
-          <Segmented
-            label="Serial: kecepatan (baud)"
-            hint="Hanya untuk printer dengan kabel/adaptor serial; printer Bluetooth tidak terpengaruh."
-            value={p.baudRate}
-            options={[9600, 19200, 38400, 57600, 115200].map((value) => ({ value, label: String(value) }))}
-            onChange={(baud) => edit((s) => void (s.printer.baudRate = baud))}
-          />
-        </div>
+        {advanced && (
+          <div class="advanced-body" id="printer-advanced">
+            <div class="wide">
+              <Segmented
+                label="Mode kirim"
+                value={preset}
+                options={DELIVERY_PRESET_NAMES.map((value) => ({ value, label: value }))}
+                hint="Biarkan bawaan kecuali ada masalah. Cetakan berantakan atau berhenti di tengah (terutama Bluetooth) biasanya hilang dengan mode Stabil. Mengubah angka di bawah dengan tangan melepas pilihan ini."
+                onChange={(name) => edit((s) => Object.assign(s.printer, DELIVERY_PRESETS[name]))}
+              />
+            </div>
+            <Segmented
+              label="Format gambar"
+              value={p.rasterMode}
+              options={[
+                { value: 'gsv0', label: 'GS v 0 (umum)' },
+                { value: 'escstar', label: 'ESC * (printer lama)' },
+              ]}
+              onChange={(mode) => edit((s) => void (s.printer.rasterMode = mode))}
+            />
+            <NumberField label="Baris gambar per kiriman" value={p.bandRows} min={24} max={1024} step={8} onChange={(v) => edit((s) => void (s.printer.bandRows = v))} />
+            <NumberField label="Jeda antar kiriman (ms)" value={p.bandDelayMs} min={0} max={500} onChange={(v) => edit((s) => void (s.printer.bandDelayMs = v))} />
+            <NumberField label="Bluetooth: byte per paket" value={p.bleChunk} min={20} max={512} onChange={(v) => edit((s) => void (s.printer.bleChunk = v))} />
+            <NumberField label="Bluetooth: jeda per paket (ms)" value={p.bleChunkDelayMs} min={0} max={100} onChange={(v) => edit((s) => void (s.printer.bleChunkDelayMs = v))} />
+            <NumberField
+              label="Bluetooth: kecepatan kirim (byte per detik)"
+              hint="Printer Bluetooth membuang data yang datang lebih cepat daripada yang sanggup ia terima, lalu sisa struk keluar sebagai huruf acak. Turunkan kalau itu masih terjadi."
+              value={p.bleRate}
+              min={BLE_MIN_RATE}
+              max={50000}
+              step={500}
+              onChange={(v) => edit((s) => void (s.printer.bleRate = v))}
+            />
+            <Segmented
+              label="Bluetooth: cara kirim"
+              value={p.bleWrite}
+              options={[
+                { value: 'auto', label: 'Otomatis' },
+                { value: 'with-response', label: 'Dengan konfirmasi' },
+                { value: 'without-response', label: 'Tanpa konfirmasi' },
+              ]}
+              onChange={(mode) => edit((s) => void (s.printer.bleWrite = mode))}
+            />
+            <Check
+              label="Bluetooth: pengaman data hilang"
+              hint="Menyisipkan sedikit data kosong setelah tiap potongan gambar, supaya data yang hilang di jalan hanya merusak satu potongan dan sisa struk tetap benar. Matikan hanya kalau muncul celah putih di antara potongan gambar."
+              checked={p.bleGuard}
+              onChange={(v) => edit((s) => void (s.printer.bleGuard = v))}
+            />
+            <Segmented
+              label="Serial: kecepatan (baud)"
+              hint="Hanya untuk printer dengan kabel/adaptor serial; printer Bluetooth tidak terpengaruh."
+              value={p.baudRate}
+              options={[9600, 19200, 38400, 57600, 115200].map((value) => ({ value, label: String(value) }))}
+              onChange={(baud) => edit((s) => void (s.printer.baudRate = baud))}
+            />
+          </div>
+        )}
       </section>
 
       <PrintProblems />
@@ -357,8 +398,8 @@ function PrintProblems() {
   const problems = useStore(printProblems);
   return (
     <section class="panel span">
-      <div class="row">
-        <h2 class="grow">Masalah cetak terakhir</h2>
+      <div class="card-head">
+        <h2>Masalah cetak terakhir</h2>
         {problems.length > 0 && (
           <button class="btn small" onClick={() => printProblems.set([])}>
             Kosongkan

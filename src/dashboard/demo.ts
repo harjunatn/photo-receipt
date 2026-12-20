@@ -26,6 +26,7 @@ import {
   type Tx,
   type VoucherRow,
 } from './api';
+import { DEFAULT_PLANS, offerOf, type PackageOrder, type SavedPlans } from './packages';
 import { dayKey, type StatRow } from './stats';
 
 /** A small repeatable random source, so the sample data looks the same on every visit. */
@@ -89,6 +90,8 @@ interface DemoFranchise extends Franchise {
   ai: { enabled: boolean; limit: number; month: number };
   /** The platform's line at the bottom of its receipts was switched off by the platform owner; absent means it is printed. */
   noReceiptLine?: boolean;
+  /** Each booth runs on a package of its own; the franchise's date is not used. */
+  perBooth?: boolean;
   /**
    * Titip saldo: `on` is the franchise's own choice (made at `agreedAt`), `blocked` the platform owner's stop.
    * `books` says its example QRIS count as money in the wallet: true once it has ever been on.
@@ -101,9 +104,9 @@ const NO_WALLET = { on: false, blocked: false, agreedAt: null, books: false };
 const today = () => new Date().toISOString().slice(0, 10);
 const dayFrom = (days: number) => new Date(Date.now() + days * DAY).toISOString().slice(0, 10);
 
-function stateOf(franchise: Pick<DemoFranchise, 'active' | 'paid_until'>, graceDays: number): SubscriptionState {
+function stateOf(franchise: Pick<DemoFranchise, 'active' | 'paid_until' | 'perBooth'>, graceDays: number): SubscriptionState {
   if (!franchise.active) return 'suspended';
-  if (!franchise.paid_until || today() <= franchise.paid_until) return 'active';
+  if (franchise.perBooth || !franchise.paid_until || today() <= franchise.paid_until) return 'active';
   return today() <= new Date(Date.parse(franchise.paid_until) + graceDays * DAY).toISOString().slice(0, 10) ? 'grace' : 'expired';
 }
 
@@ -122,8 +125,9 @@ export function createDemo(): {
   apiFor(franchise: Franchise, watching?: boolean): OwnerApi;
 } {
   let platform: PlatformConfig = { ...DEFAULT_PLATFORM };
+  let plans: SavedPlans = structuredClone(DEFAULT_PLANS);
   let franchises: DemoFranchise[] = [
-    { id: 'demo-pusat', name: 'Foto Senja', active: true, paid_until: null, note: 'Booth milik sendiri', created_at: new Date(Date.now() - 60 * DAY).toISOString(), seed: 7, booths: ['Booth Kafe Senja', 'Booth Mal Lantai 2', 'Booth Acara'], ai: { enabled: true, limit: 300, month: 61 }, wallet: { ...NO_WALLET } },
+    { id: 'demo-pusat', name: 'Foto Senja', active: true, paid_until: null, note: 'Booth milik sendiri', created_at: new Date(Date.now() - 60 * DAY).toISOString(), seed: 7, booths: ['Booth Kafe Senja', 'Booth Mal Lantai 2', 'Booth Acara'], ai: { enabled: true, limit: 300, month: 61 }, wallet: { ...NO_WALLET }, perBooth: true },
     { id: 'demo-budi', name: 'Booth Budi', active: true, paid_until: dayFrom(4), note: 'Transfer tiap tanggal 5', created_at: new Date(Date.now() - 26 * DAY).toISOString(), seed: 21, booths: ['Tablet Budi 1', 'Tablet Budi 2'], ai: { enabled: true, limit: 100, month: 25 }, wallet: { on: true, blocked: false, agreedAt: new Date(Date.now() - 20 * DAY).toISOString(), books: true } },
     { id: 'demo-citra', name: 'Citra Photo', active: true, paid_until: dayFrom(-3), note: null, created_at: new Date(Date.now() - 34 * DAY).toISOString(), seed: 33, booths: ['Tablet Citra'], ai: { enabled: false, limit: 300, month: 0 }, wallet: { ...NO_WALLET } },
   ];
@@ -152,6 +156,7 @@ export function createDemo(): {
     const made = createDemoApi(franchise, known?.seed ?? 5, known?.booths ?? ['Tablet 1'], {
       platform: () => platform,
       subscription: () => find(franchise.id) ?? { active: true, paid_until: null },
+      packages: { perBooth: () => find(franchise.id)?.perBooth === true, plans: () => plans },
       wallet: {
         state: () => find(franchise.id)?.wallet ?? NO_WALLET,
         choose: (on) => {
@@ -209,6 +214,7 @@ export function createDemo(): {
             ai_monthly_limit: franchise.ai.limit,
             ai_month: franchise.ai.month,
             receipt_line: franchise.noReceiptLine !== true,
+            per_booth: franchise.perBooth === true,
             wallet_enabled: franchise.wallet.on,
             wallet_blocked: franchise.wallet.blocked,
             wallet_agreed_at: franchise.wallet.agreedAt,
@@ -294,6 +300,15 @@ export function createDemo(): {
     },
     async setFranchiseReceiptLine(id, shown) {
       franchises = franchises.map((franchise) => (franchise.id === id ? { ...franchise, noReceiptLine: !shown } : franchise));
+    },
+    async setFranchisePerBooth(id, on) {
+      franchises = franchises.map((franchise) => (franchise.id === id ? { ...franchise, perBooth: on } : franchise));
+    },
+    async getPlans() {
+      return structuredClone(plans);
+    },
+    async savePlans(saved, promoUntil) {
+      plans = { plans: structuredClone(saved), promo_until: promoUntil };
     },
     async setFranchiseAi(id, enabled, monthlyLimit) {
       franchises = franchises.map((franchise) => (franchise.id === id ? { ...franchise, ai: { ...franchise.ai, enabled, limit: monthlyLimit } } : franchise));
@@ -422,7 +437,8 @@ function createDemoApi(
   booths: string[],
   shared: {
     platform: () => PlatformConfig;
-    subscription: () => { active: boolean; paid_until: string | null };
+    subscription: () => { active: boolean; paid_until: string | null; perBooth?: boolean };
+    packages: { perBooth: () => boolean; plans: () => SavedPlans };
     wallet: {
       state: () => { on: boolean; blocked: boolean; agreedAt: string | null; books: boolean };
       choose: (on: boolean) => void;
@@ -454,6 +470,30 @@ function createDemoApi(
     settings_at: iso(now - 2 * DAY),
     created_at: iso(now - 41 * DAY),
   }));
+
+  // Packages per booth, for the franchise that has them: one booth well covered, one about to run out, the rest without.
+  const packageUntil = new Map<string, string>();
+  [12 * DAY, 20 * 3_600_000].forEach((left, i) => devices[i] && packageUntil.set(devices[i].id, iso(now + left)));
+  const orders = new Map<string, PackageOrder & { paidFrom: number | null }>();
+  /** The example's QRIS is "paid" this long after it was shown, so the whole way to an active package can be seen. */
+  const DEMO_PAID_AFTER = 8_000;
+  const orderNow = (order: PackageOrder & { paidFrom: number | null }): PackageOrder => {
+    if (order.status === 'pending' && order.paidFrom !== null && Date.now() >= order.paidFrom && order.device_id) {
+      const from = Math.max(Date.parse(packageUntil.get(order.device_id) ?? '') || 0, Date.now());
+      order.status = 'paid';
+      order.until = iso(from + order.days * DAY);
+      packageUntil.set(order.device_id, order.until);
+    } else if (order.status === 'pending' && Date.now() > Date.parse(order.expires_at)) {
+      order.status = 'expired';
+    }
+    const { paidFrom: _paidFrom, ...shown } = order;
+    return { ...shown, qr: order.status === 'pending' ? order.qr : null, now: iso(Date.now()) };
+  };
+  const orderOf = (id: string) => {
+    const order = orders.get(id);
+    if (!order) throw new Error('Data itu tidak ditemukan.');
+    return order;
+  };
 
   const frameNames = ['Klasik', 'Kolase', 'Film', 'Polaroid', 'Nota'];
   const methods: PayMethod[] = ['cash', 'cash', 'qris', 'qris', 'qris', 'voucher'];
@@ -564,7 +604,7 @@ function createDemoApi(
     async status() {
       const subscription = shared.subscription();
       const graceDays = shared.platform().graceDays;
-      return { ...franchise, active: subscription.active, paid_until: subscription.paid_until, grace_days: graceDays, state: stateOf(subscription, graceDays), today: today(), wallet: shared.wallet.state().on || shared.wallet.state().books || shared.wallet.payouts().length > 0 };
+      return { ...franchise, active: subscription.active, paid_until: subscription.perBooth ? null : subscription.paid_until, per_booth: subscription.perBooth === true, grace_days: graceDays, state: stateOf(subscription, graceDays), today: today(), wallet: shared.wallet.state().on || shared.wallet.state().books || shared.wallet.payouts().length > 0 };
     },
     async getPlatform() {
       return { ...shared.platform() };
@@ -623,6 +663,51 @@ function createDemoApi(
     async listDevices() {
       return structuredClone(devices);
     },
+    async boothPackages() {
+      // As on the server, where DOKU's notice closes an order whether or not anyone is looking.
+      for (const order of orders.values()) orderNow(order);
+      return {
+        per_booth: shared.packages.perBooth(),
+        until: Object.fromEntries(devices.map((d) => [d.id, packageUntil.get(d.id) ?? null])),
+        now: iso(Date.now()),
+        open: [...new Set([...orders.values()].flatMap((order) => (order.status === 'pending' && order.qr && order.device_id ? [order.device_id] : [])))],
+      };
+    },
+    async listPlans() {
+      return offerOf(shared.packages.plans(), today());
+    },
+    async beginPackage(deviceId, planId) {
+      const device = devices.find((d) => d.id === deviceId);
+      const plan = offerOf(shared.packages.plans(), today()).plans.find((p) => p.id === planId);
+      if (!device) throw new Error('Data itu tidak ditemukan.');
+      if (!plan) throw new Error('Paket itu sudah tidak tersedia. Pilih paket lagi.');
+      const stamp = new Date(Date.now() + 7 * 3_600_000).toISOString().slice(2, 10).replace(/-/g, '');
+      const order = {
+        id: crypto.randomUUID(), invoice_no: `HS${stamp}${crypto.randomUUID().replace(/-/g, '').slice(0, 8).toUpperCase()}`,
+        device_id: device.id, device_name: device.name, device_code: device.code, plan_id: plan.id, plan_name: plan.name,
+        days: plan.days, normal: plan.normal, amount: plan.price, status: 'pending' as const, qr: null, expires_at: iso(Date.now() + 60 * MINUTE),
+        until: null, now: iso(Date.now()), paidFrom: null,
+      };
+      orders.set(order.id, order);
+      return orderNow(order);
+    },
+    async payPackage(orderId) {
+      const order = orderOf(orderId);
+      if (order.status === 'pending' && !order.qr) {
+        // Not a code any bank will take: the example only shows what the screen looks like.
+        order.qr = `CONTOH-QRIS-HELLO-SNAPLY-${order.invoice_no}-RP${order.amount}-TIDAK-BISA-DIBAYAR`;
+        order.paidFrom = Date.now() + DEMO_PAID_AFTER;
+      }
+      return orderNow(order);
+    },
+    async packageStatus(orderId) {
+      return orderNow(orderOf(orderId));
+    },
+    async resumePackage(deviceId) {
+      const open = [...orders.values()].reverse().find((order) => order.device_id === deviceId && order.status === 'pending' && order.qr);
+      const shown = open ? orderNow(open) : null;
+      return shown && (shown.status === 'pending' || shown.status === 'paid') ? shown : null;
+    },
     async createDevice(name) {
       devices.push({
         id: crypto.randomUUID(),
@@ -646,6 +731,7 @@ function createDemoApi(
     },
     async deleteDevice(id) {
       devices = devices.filter((d) => d.id !== id);
+      packageUntil.delete(id);
     },
     async dailyStats(from, to) {
       const groups = new Map<string, StatRow>();

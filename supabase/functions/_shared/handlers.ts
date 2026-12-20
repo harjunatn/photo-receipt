@@ -287,9 +287,11 @@ export async function handleNotify(headers: Headers, rawBody: string, env: Env, 
     return { status: 400, body: { error: 'bad-json' } };
   }
   // The charge named in the message tells whose keys must have signed it: the platform's for a
-  // titip saldo charge, the franchise's own for every other.
+  // titip saldo charge and for a booth's package, the franchise's own for every other.
   const reference = text(message.order?.invoice_number);
-  const account = reference ? await rpc<{ franchise_id?: string; wallet?: boolean } | null>(env, fetchFn, 'payment_account', { p_partner_ref: reference }) : null;
+  const account = reference
+    ? await rpc<{ franchise_id?: string; wallet?: boolean; subscription?: boolean } | null>(env, fetchFn, 'payment_account', { p_partner_ref: reference })
+    : null;
   // Not one of our charges (the merchant may use the same DOKU account elsewhere): nothing to do, nothing revealed.
   if (!account?.franchise_id) return { status: 200, body: { ok: true, ignored: true } };
 
@@ -309,11 +311,13 @@ export async function handleNotify(headers: Headers, rawBody: string, env: Env, 
   if (!genuine || headers.get('Client-Id') !== doku.clientId) return { status: 401, body: { error: 'bad-signature' } };
 
   if (message.transaction?.status === 'SUCCESS') {
-    await rpc(env, fetchFn, 'payment_settle_by_ref', {
-      p_partner_ref: reference,
-      p_amount: Math.round(Number(message.order?.amount)),
-      p_detail: { notification: message },
-    });
+    const amount = Math.round(Number(message.order?.amount));
+    // A booth's package is switched on here too, for a payment that arrives after its window was closed.
+    if (account.subscription === true) {
+      await rpc(env, fetchFn, 'sub_settle_by_ref', { p_invoice: reference, p_amount: amount, p_detail: { notification: message } });
+    } else {
+      await rpc(env, fetchFn, 'payment_settle_by_ref', { p_partner_ref: reference, p_amount: amount, p_detail: { notification: message } });
+    }
   }
   return { status: 200, body: { ok: true } };
 }

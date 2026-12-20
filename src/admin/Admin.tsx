@@ -1,7 +1,11 @@
-import { useEffect, useState } from 'preact/hooks';
+import './admin.css';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { pairingStore } from '../lib/cloud/device';
 import { printer, usePrinter } from '../lib/printer/manager';
+import { useSettings } from '../lib/settings';
+import { useStore } from '../lib/store';
 import { Overlay, ReceiptPaper } from '../ui/components';
+import { ArrowRightIcon, CameraIcon } from '../ui/icons';
 import { BoothSalesTab } from './BoothSalesTab';
 import { BoothTxTab } from './BoothTxTab';
 import { CloudTab } from './CloudTab';
@@ -29,29 +33,62 @@ export function Admin({ onExit }: { onExit: () => void }) {
   // A tablet that is not paired yet can do nothing for guests, so it opens on the pairing tab.
   const [tabId, setTabId] = useState<(typeof TABS)[number]['id']>(() => (pairingStore.get() ? 'summary' : 'cloud'));
   const state = usePrinter();
+  const pairing = useStore(pairingStore);
+  const { platform } = useSettings();
+  const tabBar = useRef<HTMLDivElement>(null);
   const View = TABS.find((tab) => tab.id === tabId)!.view;
 
   // A guest's last simulated print is not something the operator asked to see.
   useEffect(() => printer.dismissSimulated(), []);
 
+  // On an upright tablet the tab bar is wider than the screen and swipes sideways; the open tab stays in sight.
+  useEffect(() => {
+    tabBar.current?.querySelector('.tab.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [tabId]);
+
   return (
     <div class="admin">
-      <div class="admin-bar">
-        <h1>Pengaturan booth</h1>
-        <span class="spacer" style={{ flex: 1 }} />
-        <button class="btn small dark" onClick={onExit}>
-          Keluar → layar tamu
+      <header class="admin-bar">
+        <div class="admin-brand">
+          <span class="brand-mark">
+            <CameraIcon size={22} />
+          </span>
+          <div>
+            {/* Which booth this is: the platform's name and, once paired, the code the dashboard knows it by. */}
+            <div class="brand-sub">
+              {platform.name}
+              {pairing && (
+                <>
+                  {platform.name ? ' · ' : ''}
+                  <span class="mono">{pairing.code}</span>
+                </>
+              )}
+            </div>
+            <h1>Pengaturan booth</h1>
+          </div>
+        </div>
+        <button class="btn dark" onClick={onExit}>
+          Ke layar tamu
+          <ArrowRightIcon />
         </button>
-      </div>
-      <div class="tabs">
-        {TABS.map((tab) => (
-          <button key={tab.id} class={`tab ${tab.id === tabId ? 'on' : ''}`} onClick={() => setTabId(tab.id)}>
-            {tab.label}
-          </button>
-        ))}
-      </div>
+      </header>
+      <nav class="tabs-wrap" aria-label="Menu pengaturan">
+        <div class="tabs" role="tablist" ref={tabBar}>
+          {TABS.map((tab) => (
+            <button
+              key={tab.id}
+              role="tab"
+              aria-selected={tab.id === tabId}
+              class={`tab ${tab.id === tabId ? 'on' : ''}`}
+              onClick={() => setTabId(tab.id)}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      </nav>
       {/* Keyed by tab so each tab opens scrolled to its top. */}
-      <div class="admin-body" key={tabId}>
+      <div class="admin-body" key={tabId} role="tabpanel">
         <View />
       </div>
 
@@ -59,10 +96,12 @@ export function Admin({ onExit }: { onExit: () => void }) {
         <Overlay onClose={() => printer.dismissSimulated()}>
           <div class="card dialog wide">
             <span class="tag warn">Simulasi cetak — tidak ada kertas yang keluar</span>
-            <div class="preview-box" style={{ width: '100%', maxHeight: '60vh' }}>
-              <ReceiptPaper bits={state.simulated} />
+            <div class="preview-stage snug scroll" style={{ width: '100%' }}>
+              <div class="paper-sheet narrow">
+                <ReceiptPaper bits={state.simulated} />
+              </div>
             </div>
-            <button class="btn" onClick={() => printer.dismissSimulated()}>
+            <button class="btn block" onClick={() => printer.dismissSimulated()}>
               Tutup
             </button>
           </div>

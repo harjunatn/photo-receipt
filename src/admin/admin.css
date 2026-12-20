@@ -1,0 +1,1254 @@
+/*
+ * The staff settings in their own look: a cool grey page, white cards with a
+ * soft shadow, one electric blue, and lime only as the colour of text and
+ * icons on dark, never as a fill. Every rule applies inside .admin on the
+ * tablet, so the guest screens, the dashboard and the download page keep theirs.
+ */
+
+/* Only the Latin part of each font is bundled, like the booth's other fonts: the booth works offline. */
+@font-face {
+  font-family: 'Plus Jakarta Sans Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 200 800;
+  src: url('../../node_modules/@fontsource-variable/plus-jakarta-sans/files/plus-jakarta-sans-latin-wght-normal.woff2') format('woff2-variations');
+}
+
+@font-face {
+  font-family: 'JetBrains Mono Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 800;
+  src: url('../../node_modules/@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2') format('woff2-variations');
+}
+
+html.booth .admin {
+  /* The names the rest of the app uses keep their meaning: --ink-2 is the quiet text colour. */
+  --page: #f2f3f6;
+  --card: #fff;
+  --soft: #f6f7fa;
+  --cream: #f6f7fa;
+  --strong: #e3e6ec;
+  --ink: #0f172a;
+  --body: #3b4352;
+  --ink-2: #5b6474;
+  --line: rgb(15 23 42 / 0.06);
+
+  /* A box inside a card, an input, the track of a set of choices, and the line around a control. */
+  --field: #f8f9fb;
+  --track: #eef0f4;
+  --line-2: rgb(15 23 42 / 0.1);
+
+  --blue: #1f3bff;
+  --lime: #c6f432;
+  --accent: var(--blue);
+
+  --err: #b4231a;
+  --err-soft: #fff1ef;
+  --err-line: #f8d3cd;
+  --warn: #7a4a00;
+  --warn-soft: #fff8e6;
+  --warn-line: #f3e2b3;
+
+  --radius: 20px;
+  --radius-md: 20px;
+  --radius-sm: 12px;
+  --shadow-card: 0 1px 2px rgb(15 23 42 / 0.04), 0 12px 32px -16px rgb(15 23 42 / 0.14);
+  --ui: 'Plus Jakarta Sans Variable', 'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --display: var(--ui);
+  --mono: 'JetBrains Mono Variable', ui-monospace, Menlo, Consolas, monospace;
+
+  /* Header, tab bar and cards share one left and right edge; on a wide screen they stay 1216px together. */
+  --gutter: max(32px, calc((100% - 1216px) / 2));
+
+  padding-top: 0;
+  background: var(--page);
+  color: var(--ink);
+  font-family: var(--ui);
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+html.booth .admin :focus-visible {
+  outline: 3px solid rgb(31 59 255 / 0.35);
+  outline-offset: 2px;
+}
+
+html.booth .admin .mono {
+  font-family: var(--mono);
+}
+
+/* ---------- Header ---------- */
+
+html.booth .admin .admin-bar {
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 0;
+  padding: calc(20px + env(safe-area-inset-top)) var(--gutter) 20px;
+  border-bottom: 1px solid var(--line);
+  background: var(--card);
+}
+
+html.booth .admin .admin-brand {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+
+/* The one dark tile of the page, with the camera in lime. */
+html.booth .admin .brand-mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+  background: var(--ink);
+  color: var(--lime);
+}
+
+html.booth .admin .brand-sub {
+  overflow: hidden;
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+html.booth .admin .admin-bar h1 {
+  font-family: var(--ui);
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+}
+
+/* ---------- Tabs ---------- */
+
+html.booth .admin .tabs-wrap {
+  flex: none;
+  padding: 16px var(--gutter) 0;
+}
+
+html.booth .admin .tabs {
+  gap: 2px;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--card);
+}
+
+html.booth .admin .tabs::-webkit-scrollbar {
+  display: none;
+}
+
+html.booth .admin .tab {
+  min-height: 44px;
+  margin: 0;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+html.booth .admin .tab.on {
+  background: var(--ink);
+  color: var(--lime);
+}
+
+/* ---------- Page and cards ---------- */
+
+html.booth .admin .admin-body {
+  padding: 24px var(--gutter) calc(48px + env(safe-area-inset-bottom));
+}
+
+html.booth .admin .admin-grid {
+  max-width: none;
+  margin: 0;
+  gap: 20px;
+}
+
+html.booth .admin .panel {
+  gap: 20px;
+  min-width: 0;
+  padding: 28px;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--card);
+  box-shadow: var(--shadow-card);
+}
+
+html.booth .admin .panel.tight {
+  gap: 16px;
+  padding: 24px;
+}
+
+html.booth .admin .panel h2 {
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.3;
+}
+
+/* A card's title with something at its right end: a status, a count, a button. */
+html.booth .admin .card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+html.booth .admin .card-head > :first-child {
+  min-width: 0;
+}
+
+/* A status label is taller than the title beside it; it must not push the title down. */
+html.booth .admin .card-head > .tag {
+  margin-block: -4px;
+}
+
+html.booth .admin .card-title {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+
+html.booth .admin .icon-box {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: #f1f3f7;
+  color: var(--body);
+}
+
+/* What a card is about, under its title. */
+html.booth .admin .muted {
+  color: var(--ink-2);
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+html.booth .admin .muted b {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+/* The small print under one control. */
+html.booth .admin .hint {
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+html.booth .admin .hint b {
+  color: var(--body);
+}
+
+html.booth .admin .box {
+  padding: 16px;
+  border-radius: 14px;
+  background: var(--soft);
+}
+
+html.booth .admin .error-text {
+  min-height: 0;
+  color: var(--err);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+html.booth .admin .empty {
+  padding: 48px 24px;
+  color: var(--ink-2);
+  font-size: 14px;
+  text-align: center;
+}
+
+/* ---------- Buttons: flat, no shadow ---------- */
+
+html.booth .admin .btn {
+  gap: 8px;
+  min-height: 48px;
+  padding: 8px 20px;
+  border: 1px solid var(--line-2);
+  border-radius: 14px;
+  background: var(--card);
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.2;
+  text-align: center;
+  transition:
+    background-color 0.15s,
+    color 0.15s,
+    transform 0.12s;
+}
+
+html.booth .admin .btn.small {
+  min-height: 44px;
+  padding: 6px 16px;
+  border-radius: 12px;
+  font-size: 14px;
+}
+
+html.booth .admin .btn.primary {
+  border-color: transparent;
+  background: var(--blue);
+  color: #fff;
+}
+
+html.booth .admin .btn.dark {
+  border-color: transparent;
+  background: var(--ink);
+  color: #fff;
+}
+
+html.booth .admin .btn.danger {
+  border-color: var(--err-line);
+  background: var(--err-soft);
+  color: var(--err);
+}
+
+html.booth .admin .btn.danger-outline {
+  border-color: #f1b8af;
+  background: #fff;
+  color: var(--err);
+}
+
+html.booth .admin .btn.danger-solid {
+  border-color: transparent;
+  background: var(--err);
+  color: #fff;
+}
+
+html.booth .admin .btn.block {
+  width: 100%;
+}
+
+/* A button that is only an icon: a square as tall as its neighbours. */
+html.booth .admin .btn.icon {
+  flex: none;
+  width: 48px;
+  padding: 0;
+}
+
+html.booth .admin .btn.small.icon {
+  width: 44px;
+}
+
+html.booth .admin .btn:disabled {
+  opacity: 1;
+  color: #8a93a3;
+}
+
+html.booth .admin .btn.primary:disabled {
+  background: #a9b5ff;
+  color: #fff;
+}
+
+html.booth .admin .btn.dark:disabled {
+  background: #c5cad5;
+  color: #fff;
+}
+
+html.booth .admin .btn.danger:disabled,
+html.booth .admin .btn.danger-outline:disabled {
+  opacity: 0.55;
+  color: var(--err);
+}
+
+@media (hover: hover) {
+  html.booth .admin .btn:hover:not(:disabled) {
+    background: var(--soft);
+  }
+
+  html.booth .admin .btn.primary:hover:not(:disabled) {
+    background: #1530d0;
+  }
+
+  html.booth .admin .btn.dark:hover:not(:disabled) {
+    background: #1e293b;
+  }
+
+  html.booth .admin .btn.danger:hover:not(:disabled) {
+    background: #ffe7e3;
+  }
+
+  html.booth .admin .btn.danger-solid:hover:not(:disabled) {
+    background: #9a1d15;
+  }
+
+  html.booth .admin .tab:hover:not(.on) {
+    color: var(--ink);
+  }
+}
+
+/* Buttons side by side, going under each other when it gets too narrow. */
+html.booth .admin .btn-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+/* Each as wide as its words at least, then sharing what is left; one that does not fit beside the others gets its own line. */
+html.booth .admin .btn-row.even > .btn {
+  flex: 1 1 auto;
+  padding-inline: 12px;
+  white-space: nowrap;
+}
+
+/* ---------- One choice out of a few: a grey track with a raised white pill ---------- */
+
+html.booth .admin .seg {
+  gap: 4px;
+  padding: 4px;
+  border-radius: 14px;
+  background: var(--track);
+  box-shadow: inset 0 1px 2px rgb(15 23 42 / 0.06);
+}
+
+/* Each choice is as wide as its longest word at least; choices that do not fit side by side go to a second line. */
+html.booth .admin .seg button {
+  flex: 1 1 0;
+  min-width: min-content;
+  min-height: 44px;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+html.booth .admin .seg button.on {
+  background: var(--card);
+  color: var(--ink);
+  box-shadow:
+    0 1px 2px rgb(15 23 42 / 0.08),
+    0 4px 10px -4px rgb(15 23 42 / 0.18);
+}
+
+/* Only as wide as its choices. */
+html.booth .admin .seg.inline {
+  display: inline-flex;
+  max-width: 100%;
+}
+
+html.booth .admin .seg.inline button {
+  flex: 1 1 auto;
+  padding-inline: 16px;
+  white-space: nowrap;
+}
+
+/* ---------- Fields ---------- */
+
+html.booth .admin .field {
+  gap: 8px;
+  min-width: 0;
+}
+
+html.booth .admin .field > span {
+  color: var(--body);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+html.booth .admin .field input[type='text'],
+html.booth .admin .field input[type='number'],
+html.booth .admin .field input[type='url'],
+html.booth .admin .field select,
+html.booth .admin .field textarea {
+  min-height: 48px;
+  padding: 0 14px;
+  border: 1px solid var(--line-2);
+  border-radius: 12px;
+  background-color: var(--field);
+  box-shadow: inset 0 1px 2px rgb(15 23 42 / 0.04);
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 400;
+}
+
+html.booth .admin .field textarea {
+  min-height: 120px;
+  padding: 12px 14px;
+  font-family: var(--ui);
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+html.booth .admin .field input:focus,
+html.booth .admin .field select:focus,
+html.booth .admin .field textarea:focus {
+  border-color: var(--blue);
+  background-color: #fff;
+  box-shadow: none;
+  outline: none;
+}
+
+html.booth .admin .field input.mono {
+  font-family: var(--mono);
+  letter-spacing: 0.08em;
+}
+
+/* The list's own arrow gives way to one drawn like the other icons. */
+html.booth .admin .field select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 44px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%233b4352' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  background-position: right 14px center;
+  background-repeat: no-repeat;
+  background-size: 18px 18px;
+  text-overflow: ellipsis;
+}
+
+/* A field with its unit written inside it, at the right end. */
+html.booth .admin .field > .input-wrap {
+  position: relative;
+  display: block;
+}
+
+html.booth .admin .field > .input-wrap input {
+  padding-right: 68px;
+}
+
+html.booth .admin .field > .input-wrap .unit {
+  position: absolute;
+  top: 50%;
+  right: 14px;
+  color: var(--ink-2);
+  font-size: 14px;
+  font-weight: 600;
+  pointer-events: none;
+  translate: 0 -50%;
+}
+
+/* A field that follows a list of switches continues its hairlines. */
+html.booth .admin .field.divide {
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+
+/* ---------- Slider: name left, value in a pill right, the slider below ---------- */
+
+html.booth .admin .field.slider {
+  gap: 6px;
+}
+
+html.booth .admin .slider-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+html.booth .admin .slider-sep {
+  display: none;
+}
+
+html.booth .admin .value-pill {
+  padding: 3px 9px;
+  border: 1px solid var(--line-2);
+  border-radius: 999px;
+  background: #fff;
+  color: var(--ink);
+  font-family: var(--ui);
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+html.booth .admin .field input[type='range'] {
+  height: 32px;
+  margin: 0;
+  accent-color: var(--blue);
+}
+
+/* ---------- Switch: the checkbox, drawn as a switch ---------- */
+
+html.booth .admin .check {
+  gap: 14px;
+  min-height: 44px;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+html.booth .admin .check > span {
+  flex: 1;
+  min-width: 0;
+  /* A one-line title sits level with the middle of the switch. */
+  padding-top: 3px;
+}
+
+/* The knob is a picture inside the track, moved from one end to the other. */
+html.booth .admin .check input {
+  appearance: none;
+  -webkit-appearance: none;
+  flex: none;
+  width: 46px;
+  height: 28px;
+  margin: 0;
+  border: 0;
+  border-radius: 999px;
+  background-color: #d7dbe3;
+  background-image: radial-gradient(circle closest-side, #fff 84%, rgb(15 23 42 / 0.22) 88%, transparent 100%);
+  background-position: 1px 1px;
+  background-repeat: no-repeat;
+  background-size: 26px 26px;
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.12);
+  cursor: pointer;
+  transition:
+    background-color 0.2s,
+    background-position 0.2s;
+}
+
+html.booth .admin .check input:checked {
+  background-color: var(--blue);
+  background-position: 19px 1px;
+}
+
+html.booth .admin .check small {
+  margin-top: 2px;
+  color: var(--ink-2);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.5;
+}
+
+/* In a list of switches: title left, switch right, a hairline above. */
+html.booth .admin .check.check-row {
+  flex-direction: row-reverse;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  min-height: 0;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+
+html.booth .admin .check.check-row > span {
+  padding-top: 0;
+}
+
+/* ---------- Status labels ---------- */
+
+html.booth .admin .tag {
+  gap: 8px;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 999px;
+  background: #f1f3f7;
+  color: var(--body);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0;
+  line-height: 1.4;
+  text-transform: none;
+  white-space: nowrap;
+}
+
+html.booth .admin .tag::before {
+  content: '';
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+/* A plain count or a version has no state to show. */
+html.booth .admin .tag.plain::before {
+  display: none;
+}
+
+html.booth .admin .tag.ok {
+  background: var(--ink);
+  color: var(--lime);
+}
+
+html.booth .admin .tag.err {
+  background: #fff4f2;
+  color: var(--err);
+}
+
+html.booth .admin .tag.warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+html.booth .admin .tag.blue {
+  background: #eef0ff;
+  color: var(--blue);
+}
+
+/* A status that is the point of its card: as wide as the card, as tall as a control. */
+html.booth .admin .tag.big {
+  align-self: stretch;
+  padding: 14px 16px;
+  border-radius: 14px;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: normal;
+}
+
+html.booth .admin .tag.big::before {
+  width: 8px;
+  height: 8px;
+}
+
+html.booth .admin .banner {
+  padding: 14px 16px;
+  border: 1px solid var(--warn-line);
+  border-radius: 14px;
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+html.booth .admin .banner.err {
+  border-color: var(--err-line);
+  background: var(--err-soft);
+  color: var(--err);
+}
+
+html.booth .admin .banner.ok {
+  border-color: transparent;
+  background: var(--ink);
+  color: var(--lime);
+  font-weight: 600;
+}
+
+/* ---------- Printer ---------- */
+
+html.booth .admin .quality {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
+}
+
+html.booth .admin .quality-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+  padding: 24px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--soft);
+}
+
+/* A grey stage that a preview lies on, as paper on a desk. */
+html.booth .admin .preview-stage {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  min-width: 0;
+  padding: 40px 24px;
+  border-radius: 16px;
+  background: linear-gradient(#eef0f4, #e6e9ef);
+}
+
+html.booth .admin .preview-stage.snug {
+  padding: 24px;
+}
+
+/* A whole receipt is long: it scrolls inside its stage. */
+html.booth .admin .preview-stage.scroll {
+  max-height: min(70vh, 560px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+html.booth .admin .paper-sheet {
+  width: 100%;
+  max-width: 400px;
+  padding: 20px;
+  border-radius: 6px;
+  background: #fff;
+  box-shadow:
+    0 2px 4px rgb(15 23 42 / 0.06),
+    0 24px 48px -20px rgb(15 23 42 / 0.35);
+}
+
+html.booth .admin .paper-sheet.narrow {
+  max-width: 300px;
+}
+
+/* The sheet is the paper here; the strip inside it only carries the dots. */
+html.booth .admin .paper-sheet .paper {
+  width: 100%;
+  padding: 0;
+  background: none;
+  filter: none;
+  -webkit-mask: none;
+  mask: none;
+}
+
+html.booth .admin .paper-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 14px;
+  color: var(--ink-2);
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+html.booth .admin .news-preview {
+  width: min(100%, 340px);
+  border: 0;
+  border-radius: 6px;
+  box-shadow:
+    0 2px 4px rgb(15 23 42 / 0.06),
+    0 24px 48px -20px rgb(15 23 42 / 0.35);
+}
+
+/* The settings few people need: closed until asked for. */
+html.booth .admin .advanced-head h2 {
+  font-size: 16px;
+}
+
+html.booth .admin .advanced-head .btn svg {
+  transition: rotate 0.2s;
+}
+
+html.booth .admin .advanced-head .btn[aria-expanded='true'] svg {
+  rotate: 180deg;
+}
+
+html.booth .admin .advanced-body {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  align-items: start;
+  gap: 20px;
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+}
+
+html.booth .admin .advanced-body > .wide {
+  grid-column: 1 / -1;
+}
+
+html.booth .admin .advanced-body > .wide .seg {
+  max-width: 480px;
+}
+
+html.booth .admin .problems {
+  gap: 0;
+}
+
+html.booth .admin .problems li {
+  gap: 2px 14px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 0;
+  font-size: 14px;
+}
+
+html.booth .admin .problems li:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+html.booth .admin .problems li .mono {
+  padding-top: 2px;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+
+/* ---------- History ---------- */
+
+/* A narrow card of settings beside the list they are about; both end on one line. */
+html.booth .admin .side-split {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: 340px minmax(0, 1fr);
+  align-items: stretch;
+  gap: 20px;
+}
+
+/* The rows carry their own side padding, so their hairlines run from edge to edge. */
+html.booth .admin .panel.session-list {
+  gap: 0;
+  padding: 8px 0;
+}
+
+html.booth .admin .session-head {
+  padding: 18px 24px 14px;
+}
+
+html.booth .admin .session {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 14px 24px;
+  border-top: 1px solid var(--line);
+}
+
+html.booth .admin .session-thumb {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 60px;
+  height: 60px;
+  overflow: hidden;
+  border-radius: 14px;
+  background: #e9ecf1;
+  color: #8a93a3;
+}
+
+html.booth .admin .session-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+html.booth .admin .session-main {
+  flex: 1;
+  min-width: 0;
+}
+
+html.booth .admin .session-title {
+  overflow: hidden;
+  font-size: 15px;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+html.booth .admin .session-title span {
+  color: var(--ink-2);
+  font-weight: 600;
+}
+
+html.booth .admin .session-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin-top: 6px;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+html.booth .admin .session-actions {
+  display: flex;
+  gap: 8px;
+}
+
+/* How a session was paid: a small label, coloured by the way of paying. */
+html.booth .admin .pay-tag {
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: #f1f3f7;
+  color: var(--body);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 1.4;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+html.booth .admin .pay-tag.voucher {
+  background: #eef0ff;
+  color: var(--blue);
+}
+
+html.booth .admin .pay-tag.qris {
+  background: var(--ink);
+  color: var(--lime);
+}
+
+/* ---------- Connection, sales ---------- */
+
+/* Tiles of one number each. They share the row, and a tile left alone on a row takes all of it. */
+html.booth .admin .stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+html.booth .admin .stat {
+  flex: 1 1 130px;
+  min-width: 0;
+  padding: 18px;
+  border-radius: 16px;
+  background: var(--soft);
+}
+
+html.booth .admin .stat b {
+  font-family: var(--ui);
+  font-size: 28px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+
+/* A date instead of a number. */
+html.booth .admin .stat b.small {
+  font-size: 18px;
+  line-height: 1.3;
+}
+
+html.booth .admin .stat span {
+  display: block;
+  margin-top: 6px;
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+/* A tile that names its number first: the label above, a note below. */
+html.booth .admin .stat .stat-label {
+  margin: 0 0 6px;
+  font-weight: 600;
+}
+
+html.booth .admin .address {
+  overflow-wrap: anywhere;
+  color: var(--body);
+  font-family: var(--mono);
+  font-size: 13px;
+}
+
+/* ---------- System ---------- */
+
+html.booth .admin .pin-now {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: var(--soft);
+}
+
+html.booth .admin .pin-now small {
+  display: block;
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+html.booth .admin .pin-value {
+  margin-top: 2px;
+  font-family: var(--mono);
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: 0.3em;
+  line-height: 1.3;
+}
+
+/* The one action on the page that throws settings away. */
+html.booth .admin .panel.danger-zone {
+  border-color: var(--err-line);
+  background: #fff6f4;
+  box-shadow: none;
+}
+
+html.booth .admin .danger-zone h2 {
+  color: #8c1d14;
+}
+
+html.booth .admin .danger-zone .muted {
+  color: #6b2c24;
+}
+
+html.booth .admin .danger-zone .icon-box {
+  background: #fff;
+  color: var(--err);
+}
+
+/* ---------- Dialogs opened from the settings ---------- */
+
+html.booth .admin .overlay {
+  padding: 24px;
+  background: rgb(15 23 42 / 0.45);
+  backdrop-filter: none;
+}
+
+html.booth .admin .dialog {
+  gap: 16px;
+  padding: 28px;
+  border: 0;
+  border-radius: 20px;
+  background: var(--card);
+  box-shadow: 0 24px 60px -20px rgb(15 23 42 / 0.5);
+}
+
+html.booth .admin .dialog h2 {
+  font-family: var(--ui);
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.3;
+}
+
+/* A question before something is thrown away: the question, then Batal and the action. */
+html.booth .admin .dialog.confirm {
+  align-items: stretch;
+  gap: 24px;
+  text-align: left;
+}
+
+html.booth .admin .dialog.confirm p {
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+
+html.booth .admin .dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+/* ---------- Sales and transactions of this tablet ---------- */
+
+html.booth .admin .chart-col i {
+  border-radius: 6px 6px 0 0;
+  background: #c3c9d6;
+}
+
+html.booth .admin .chart-col.on i {
+  background: var(--blue);
+}
+
+html.booth .admin .share-track,
+html.booth .admin .share-track i {
+  height: 8px;
+  border-radius: 999px;
+}
+
+html.booth .admin .share-track {
+  background: var(--track);
+}
+
+html.booth .admin .share-track i {
+  background: var(--blue);
+}
+
+html.booth .admin .table th,
+html.booth .admin .table td {
+  padding: 14px 14px 14px 0;
+}
+
+/* Every row as tall as one with a button in it, so the list keeps one rhythm. */
+html.booth .admin .table td {
+  height: 60px;
+  padding-block: 8px;
+}
+
+html.booth .admin .table th {
+  padding-top: 0;
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+html.booth .admin .table th:last-child,
+html.booth .admin .table td:last-child {
+  padding-right: 0;
+}
+
+html.booth .admin .icon-btn {
+  width: 44px;
+  height: 44px;
+  border-color: var(--line-2);
+  border-radius: 12px;
+  background: var(--card);
+}
+
+html.booth .admin .panel.busy {
+  opacity: 0.6;
+}
+
+/* The filters above the list: the days on the left, the way of paying on the right. */
+html.booth .admin .filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+html.booth .admin .filter-row .field {
+  flex: 0 1 240px;
+}
+
+/* ---------- Upright tablets and phones ---------- */
+
+@media (max-width: 960px) {
+  html.booth .admin {
+    --gutter: 20px;
+  }
+
+  html.booth .admin .quality,
+  html.booth .admin .side-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  html.booth .admin .session {
+    flex-wrap: wrap;
+  }
+
+  html.booth .admin .session-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}
+
+@media (max-width: 600px) {
+  html.booth .admin .panel {
+    padding: 20px;
+  }
+
+  html.booth .admin .panel.session-list {
+    padding: 8px 0;
+  }
+
+  html.booth .admin .session-head,
+  html.booth .admin .session {
+    padding-inline: 20px;
+  }
+
+  html.booth .admin .quality-controls {
+    padding: 16px;
+  }
+
+  html.booth .admin .preview-stage {
+    padding: 24px 16px;
+  }
+
+  html.booth .admin .admin-bar h1 {
+    font-size: 19px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html.booth .admin .check input,
+  html.booth .admin .btn,
+  html.booth .admin .advanced-head .btn svg {
+    transition: none;
+  }
+}

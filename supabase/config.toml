@@ -30,3 +30,6 @@ verify_jwt = false
 
 [functions.doku-setup]
 verify_jwt = false
+
+[functions.subscription]
+verify_jwt = false

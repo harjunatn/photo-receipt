@@ -7,8 +7,10 @@ import { composeReceipt, formatDateTime, loadImage, loadReceiptFonts, receiptToB
 import { frameById } from '../lib/receipt/frames';
 import { settingsStore, useSettings } from '../lib/settings';
 import { toast } from '../ui/components';
+import { CameraIcon, DownloadIcon, TrashIcon } from '../ui/icons';
 import { shareExpiry, ShareQrDialog } from '../ui/ShareQr';
 import { edit, printWithFeedback } from './actions';
+import { ConfirmDialog } from './ConfirmDialog';
 import { Check, NumberField } from './fields';
 import { CardFlow } from '../ui/CardFlow';
 
@@ -45,8 +47,11 @@ function Thumb({ blob }: { blob: Blob | undefined }) {
     setUrl(objectUrl);
     return () => URL.revokeObjectURL(objectUrl);
   }, [blob]);
-  return url ? <img src={url} alt="" /> : null;
+  // A session kept without its photos still gets its square, so the rows line up.
+  return <span class="session-thumb">{url ? <img src={url} alt="" /> : <CameraIcon size={22} />}</span>;
 }
+
+const sessionNo = (record: SessionRecord) => `No. ${String(record.no).padStart(3, '0')}`;
 
 /** Past sessions kept on this device, for reprinting or handing a guest their file. */
 export function HistoryTab() {
@@ -54,6 +59,7 @@ export function HistoryTab() {
   const [sessions, setSessions] = useState<SessionRecord[] | null>(null);
   const [busy, setBusy] = useState('');
   const [confirmClear, setConfirmClear] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState<SessionRecord | null>(null);
   const [qrFor, setQrFor] = useState<SessionRecord | null>(null);
 
   const refresh = () =>
@@ -86,89 +92,110 @@ export function HistoryTab() {
   };
 
   return (
-    <CardFlow>
-      <section class="panel">
-        <h2>Penyimpanan foto</h2>
-        <Check
-          label="Simpan foto sesi di perangkat ini"
-          hint="Diperlukan untuk cetak ulang. Foto tidak dikirim ke mana pun — hanya tersimpan di tablet ini."
-          checked={storage.keepPhotos}
-          onChange={(v) => edit((s) => void (s.storage.keepPhotos = v))}
-        />
-        <NumberField
-          label="Jumlah sesi terakhir yang disimpan"
-          hint="Sesi yang lebih lama dihapus otomatis."
-          value={storage.maxSessions}
-          min={5}
-          max={1000}
-          onChange={(v) => edit((s) => void (s.storage.maxSessions = v))}
-        />
-        {confirmClear ? (
-          <div class="row">
-            <button
-              class="btn small danger"
-              onClick={async () => {
-                await clearSessions();
-                setConfirmClear(false);
-                await refresh();
-                toast('Semua foto sesi dihapus.');
-              }}
-            >
-              Ya, hapus semua foto
+    <>
+      <CardFlow>
+        <div class="side-split">
+          <section class="panel tight">
+            <h2>Penyimpanan foto</h2>
+            <Check
+              label="Simpan foto sesi di perangkat ini"
+              hint="Diperlukan untuk cetak ulang. Foto tidak dikirim ke mana pun — hanya tersimpan di tablet ini."
+              checked={storage.keepPhotos}
+              onChange={(v) => edit((s) => void (s.storage.keepPhotos = v))}
+            />
+            <NumberField
+              label="Jumlah sesi terakhir yang disimpan"
+              hint="Sesi yang lebih lama dihapus otomatis."
+              value={storage.maxSessions}
+              min={5}
+              max={1000}
+              onChange={(v) => edit((s) => void (s.storage.maxSessions = v))}
+            />
+            <button class="btn danger block" disabled={!sessions?.length} onClick={() => setConfirmClear(true)}>
+              Hapus semua foto tersimpan
             </button>
-            <button class="btn small" onClick={() => setConfirmClear(false)}>
-              Batal
-            </button>
-          </div>
-        ) : (
-          <button class="btn small danger" disabled={!sessions?.length} onClick={() => setConfirmClear(true)}>
-            Hapus semua foto tersimpan
-          </button>
-        )}
-      </section>
+          </section>
 
-      <section class="panel span">
-        <h2>Sesi tersimpan {sessions ? `(${sessions.length})` : ''}</h2>
-        <div class="list">
-          {sessions === null && <p class="hint">Memuat…</p>}
-          {sessions?.length === 0 && <p class="hint">Belum ada sesi tersimpan.</p>}
-          {sessions?.map((record) => (
-            <div class="list-item" key={record.id}>
-              <Thumb blob={record.photos[0]} />
-              <div class="grow">
-                <b>
-                  No. {String(record.no).padStart(3, '0')} · {record.packageName}
-                </b>
-                <div class="hint">
-                  {formatDateTime(new Date(record.createdAt))} · {record.photos.length} foto · {(PAY_METHOD_LABEL[record.method] ?? record.method).toLowerCase()}
+          <section class="panel session-list">
+            <div class="card-head session-head">
+              <h2>Sesi tersimpan</h2>
+              {sessions && <span class="tag plain">{sessions.length}</span>}
+            </div>
+            {sessions === null && <p class="empty">Memuat…</p>}
+            {sessions?.length === 0 && <p class="empty">Belum ada sesi tersimpan.</p>}
+            {sessions?.map((record) => (
+              <div class="session" key={record.id}>
+                <Thumb blob={record.photos[0]} />
+                <div class="session-main">
+                  <div class="session-title">
+                    <span>{sessionNo(record)}</span> · {record.packageName}
+                  </div>
+                  <div class="session-meta">
+                    {formatDateTime(new Date(record.createdAt))} · {record.photos.length} foto
+                    <span class={`pay-tag ${record.method}`}>{PAY_METHOD_LABEL[record.method] ?? record.method}</span>
+                  </div>
+                </div>
+                <div class="session-actions">
+                  {record.shareCode && (
+                    <button class="btn small" onClick={() => setQrFor(record)}>
+                      QR
+                    </button>
+                  )}
+                  <button class="btn small dark" disabled={busy !== ''} onClick={() => void reprint(record)}>
+                    {busy === record.id ? '…' : 'Cetak ulang'}
+                  </button>
+                  <button
+                    class="btn small icon"
+                    disabled={busy !== ''}
+                    title="Unduh gambar struk"
+                    aria-label={`Unduh gambar struk sesi ${sessionNo(record)}`}
+                    onClick={() => void save(record)}
+                  >
+                    <DownloadIcon />
+                  </button>
+                  <button
+                    class="btn small icon danger"
+                    disabled={busy !== ''}
+                    title="Hapus sesi"
+                    aria-label={`Hapus sesi ${sessionNo(record)}`}
+                    onClick={() => setConfirmDelete(record)}
+                  >
+                    <TrashIcon />
+                  </button>
                 </div>
               </div>
-              {record.shareCode && (
-                <button class="btn small" onClick={() => setQrFor(record)}>
-                  QR
-                </button>
-              )}
-              <button class="btn small dark" disabled={busy !== ''} onClick={() => void reprint(record)}>
-                {busy === record.id ? '…' : 'Cetak ulang'}
-              </button>
-              <button class="btn small" disabled={busy !== ''} onClick={() => void save(record)}>
-                Unduh
-              </button>
-              <button
-                class="btn small danger"
-                disabled={busy !== ''}
-                onClick={async () => {
-                  await deleteSession(record.id);
-                  await refresh();
-                }}
-              >
-                Hapus
-              </button>
-            </div>
-          ))}
+            ))}
+          </section>
         </div>
-      </section>
+      </CardFlow>
+
+      {confirmClear && (
+        <ConfirmDialog
+          message="Hapus semua foto sesi yang tersimpan di tablet ini? Sesi-sesi itu tidak bisa dicetak ulang lagi."
+          confirm="Ya, hapus semua foto"
+          onCancel={() => setConfirmClear(false)}
+          onConfirm={async () => {
+            setConfirmClear(false);
+            await clearSessions();
+            await refresh();
+            toast('Semua foto sesi dihapus.');
+          }}
+        />
+      )}
+      {confirmDelete && (
+        <ConfirmDialog
+          message={`Hapus sesi ${sessionNo(confirmDelete)}? Fotonya ikut terhapus dari tablet ini, jadi sesi itu tidak bisa dicetak ulang lagi.`}
+          confirm="Ya, hapus sesi ini"
+          onCancel={() => setConfirmDelete(null)}
+          onConfirm={async () => {
+            const { id } = confirmDelete;
+            setConfirmDelete(null);
+            await deleteSession(id);
+            await refresh();
+          }}
+        />
+      )}
       {qrFor?.shareCode && <ShareQrDialog code={qrFor.shareCode} sessionAt={qrFor.createdAt} onClose={() => setQrFor(null)} />}
-    </CardFlow>
+    </>
   );
 }
