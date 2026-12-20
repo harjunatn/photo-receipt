@@ -685,6 +685,31 @@ html.booth .attract-hot:focus-visible {
   outline-offset: 3px;
 }
 
+/* Drawn by the booth where the design has no button of its own: the franchise's words in its colours, filling the area. */
+html.booth .attract-hot .face {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: 999px;
+  box-shadow: 0 14px 34px rgb(20 22 28 / 0.3);
+  font-family: var(--display);
+  font-weight: 400;
+  letter-spacing: -0.01em;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+html.booth .attract-hot.drawn {
+  border-radius: 999px;
+}
+
+html.booth button.attract-hot.drawn:active .face {
+  transform: scale(0.97);
+}
+
 /* In the dashboard's preview it is outlined, and dragged by hand. Sized for a screen shown at about half its size. */
 html.booth .attract-hot.editing {
   border: 4px dashed #fff;
@@ -693,6 +718,15 @@ html.booth .attract-hot.editing {
   cursor: default;
   touch-action: none;
   user-select: none;
+}
+
+/* Around a drawn button the outline stands clear of it, so the button shows as guests will see it. */
+html.booth .attract-hot.editing.drawn {
+  border: 0;
+  background: none;
+  box-shadow: 0 0 0 13px rgb(20 22 28 / 0.45);
+  outline: 4px dashed #fff;
+  outline-offset: 8px;
 }
 
 html.booth .attract-hot.editing.movable {

@@ -6,7 +6,7 @@ import { activeFrames } from '../lib/receipt/frames';
 import { useFramePreviews } from '../lib/receipt/previews';
 import { formatRupiah, useSettings, type Settings } from '../lib/settings';
 import { useStore } from '../lib/store';
-import { coverBox, startOf, touchBox, useWelcomeMedia, veilColor, type Box, type StartArea } from '../lib/welcome';
+import { coverBox, shownBox, startFontSize, startOf, touchBox, useWelcomeMedia, veilColor, type Box, type StartArea } from '../lib/welcome';
 import { StartEditor } from './StartEditor';
 
 interface Props {
@@ -134,8 +134,8 @@ export function AttractView(props: {
   // A file the browser cannot show (removed from the server, say) leaves the theme as it is, without a veil over nothing.
   const [broken, setBroken] = useState('');
   const media = loaded === broken ? '' : loaded;
-  // A design of the franchise's own: its picture or video is the whole screen, and the booth draws nothing over it but
-  // an unseen start button. Without the file on the screen (still on its way, or lost) the template stands in, so a
+  // A design of the franchise's own: its picture or video is the whole screen, and the booth adds nothing but the start
+  // button (unseen over the one drawn in the design, or drawn by the booth). Without the file on the screen (still on its way, or lost) the template stands in, so a
   // guest can always start; it waits a moment first, so that it does not flash up before the design every time the
   // welcome screen comes back.
   const wantsCustom = welcome.layout === 'custom' && withFile;
@@ -260,7 +260,15 @@ export function AttractView(props: {
         cover &&
         screen &&
         (props.preview ? (
-          <StartEditor area={startOf(welcome)} cover={cover} screen={screen} onChange={props.onMoveStart} />
+          <StartEditor
+            area={startOf(welcome)}
+            cover={cover}
+            screen={screen}
+            onChange={props.onMoveStart}
+            face={welcome.startShown ? { text: welcome.button, color: welcome.startColor, ink: welcome.startInk } : undefined}
+          />
+        ) : welcome.startShown ? (
+          <StartButton welcome={welcome} box={shownBox(startOf(welcome), cover, screen)} onStart={props.onStart} />
         ) : (
           <button class="attract-hot" style={pixels(touchBox(startOf(welcome), cover, screen))} onClick={props.onStart} aria-label={welcome.button} />
         ))}
@@ -303,6 +311,17 @@ export function AttractView(props: {
         </button>
       </div>
     </div>
+  );
+}
+
+/** The start button the booth draws on a design that has none: the franchise's words in its colours, filling its area. */
+function StartButton({ welcome, box, onStart }: { welcome: Settings['welcome']; box: Box; onStart: () => void }) {
+  return (
+    <button class="attract-hot drawn" style={pixels(box)} onClick={onStart}>
+      <b class="face" style={{ background: welcome.startColor, color: welcome.startInk, fontSize: `${startFontSize(box, welcome.button)}px` }}>
+        {welcome.button}
+      </b>
+    </button>
   );
 }
 

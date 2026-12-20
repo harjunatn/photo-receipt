@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'preact/hooks';
-import { startBox, startFromBox, type Box, type StartArea } from '../lib/welcome';
+import { shownBox, startBox, startFontSize, startFromBox, type Box, type StartArea } from '../lib/welcome';
 
 /** The smallest the area can be dragged to on the preview's screen, in its pixels. */
 const MIN_DRAG = 48;
@@ -10,6 +10,7 @@ const between = (value: number, low: number, high: number) => Math.min(high, Mat
  * The start area of a design of the franchise's own, as the dashboard's preview shows it: outlined, so the franchise
  * sees where guests will touch, and (with `onChange`) moved by dragging it and resized by its corner. On a tablet the
  * area is never seen. While it is dragged the preview draws it by itself; the dashboard hears of it when it is let go.
+ * With `face` the booth draws the button itself: the preview shows it as guests will see it, where they will see it.
  */
 export function StartEditor(props: {
   area: StartArea;
@@ -17,13 +18,16 @@ export function StartEditor(props: {
   cover: Box;
   screen: { width: number; height: number };
   onChange?: (next: StartArea) => void;
+  face?: { text: string; color: string; ink: string };
 }) {
-  const { area, cover, screen, onChange } = props;
+  const { area, cover, screen, onChange, face } = props;
   const [live, setLive] = useState<StartArea | null>(null);
   // What was let go of has come back from the dashboard (or something else changed the area there).
   useEffect(() => setLive(null), [area.x, area.y, area.w, area.h]);
   const shown = live ?? area;
-  const box = startBox(shown, cover);
+  // A drawn button is kept on the screen, as on a tablet; an unseen one lies wherever its picture puts it.
+  const place = (of: StartArea) => (face ? shownBox(of, cover, screen) : startBox(of, cover));
+  const box = place(shown);
 
   const grab = (mode: 'move' | 'size') => (event: PointerEvent) => {
     if (!onChange) return;
@@ -32,7 +36,7 @@ export function StartEditor(props: {
     const handle = event.currentTarget as HTMLElement;
     handle.setPointerCapture(event.pointerId);
     const from = { x: event.clientX, y: event.clientY };
-    const start = startBox(shown, cover);
+    const start = place(shown);
     let last = shown;
     const move = (moved: PointerEvent) => {
       const dx = moved.clientX - from.x;
@@ -67,11 +71,17 @@ export function StartEditor(props: {
 
   return (
     <div
-      class={`attract-hot editing${onChange ? ' movable' : ''}${box.top < 64 ? ' high' : ''}`}
+      class={`attract-hot editing${face ? ' drawn' : ''}${onChange ? ' movable' : ''}${box.top < 64 ? ' high' : ''}`}
       style={{ left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px`, height: `${box.height}px` }}
       onPointerDown={grab('move')}
     >
-      <span>Tombol mulai</span>
+      {face ? (
+        <b class="face" style={{ background: face.color, color: face.ink, fontSize: `${startFontSize(box, face.text)}px` }}>
+          {face.text}
+        </b>
+      ) : (
+        <span>Tombol mulai</span>
+      )}
       {onChange && <i class="grip" onPointerDown={grab('size')} aria-hidden="true" />}
     </div>
   );

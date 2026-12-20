@@ -111,8 +111,8 @@ export function WelcomeSettingsPanel({
   // theme until one is uploaded), but it is kept to go back to. Only "Kembalikan ke tampilan bawaan" lets go of it.
   const pickBackground = (next: WelcomeBackground) => set((w) => void (w.background = next));
 
-  // A design of the franchise's own (made outside, button and all) fills the screen; the booth only lays an unseen
-  // start button over the one drawn there. It is a picture or a video: the theme and a plain colour have no button.
+  // A design of the franchise's own (made outside) fills the screen; the booth only adds the start button: unseen, over
+  // the one drawn in the design, or drawn by the booth where the design has none. It is a picture or a video.
   const custom = welcome.layout === 'custom';
   const pickLayout = (next: WelcomeLayout) =>
     set((w) => {
@@ -171,7 +171,7 @@ export function WelcomeSettingsPanel({
             options={LAYOUTS}
             hint={
               custom
-                ? 'Gambar atau videomu sendiri memenuhi layar, lengkap dengan tombol yang kamu gambar di dalamnya. Aplikasi tidak menambahkan nama outlet, harga, atau tombol di atasnya.'
+                ? 'Gambar atau videomu sendiri memenuhi layar. Aplikasi tidak menambahkan nama outlet atau harga di atasnya, hanya tombol mulai: yang sudah ada di desainmu, atau yang dibuat aplikasi.'
                 : 'Aplikasi menggambar nama outlet, harga, dan tombol mulai di atas latar pilihanmu.'
             }
             onChange={pickLayout}
@@ -225,21 +225,57 @@ export function WelcomeSettingsPanel({
             </div>
           )}
           {custom && (
-            <div class="field">
-              <span>Tombol mulai</span>
-              <small class="hint">
-                Tombolnya tidak digambar aplikasi: tamu mengetuk tombol pada desainmu. Geser kotak bertuliskan “Tombol mulai” di pratinjau ke atas
-                tombol itu, dan tarik bulatan di sudut kanan bawahnya untuk mengubah ukurannya. Kotak itu hanya terlihat di sini, tidak di tablet,
-                dan ikut menempel pada desainmu di tablet mendatar maupun tegak.
-              </small>
-              {!backgroundFile && <small class="hint">Unggah desainmu dulu; kotaknya muncul di pratinjau setelah itu.</small>}
-              <div class="start-sliders">
-                <Slider label="Dari kiri" value={welcome.startX} min={0} max={100 - welcome.startW} step={0.5} format={(v) => `${v}%`} onChange={(v) => moveStart({ x: v })} />
-                <Slider label="Dari atas" value={welcome.startY} min={0} max={100 - welcome.startH} step={0.5} format={(v) => `${v}%`} onChange={(v) => moveStart({ y: v })} />
-                <Slider label="Lebar" value={welcome.startW} min={MIN_START} max={100} step={0.5} format={(v) => `${v}%`} onChange={(v) => moveStart({ w: v })} />
-                <Slider label="Tinggi" value={welcome.startH} min={MIN_START} max={100} step={0.5} format={(v) => `${v}%`} onChange={(v) => moveStart({ h: v })} />
+            <>
+              <Segmented
+                label="Tombol mulai"
+                value={welcome.startShown ? 'drawn' : 'unseen'}
+                options={[
+                  { value: 'unseen', label: 'Sudah ada di desain' },
+                  { value: 'drawn', label: 'Dibuat aplikasi' },
+                ]}
+                hint={
+                  welcome.startShown
+                    ? 'Aplikasi menggambar tombolnya di atas desainmu, dengan tulisan dan warna pilihanmu.'
+                    : 'Tombolnya tidak digambar aplikasi: tamu mengetuk tombol yang sudah ada pada desainmu.'
+                }
+                onChange={(v) => set((w) => void (w.startShown = v === 'drawn'))}
+              />
+              {welcome.startShown && (
+                <>
+                  <TextField
+                    label="Tulisan tombol"
+                    value={welcome.button}
+                    placeholder={DEFAULT_SETTINGS.welcome.button}
+                    onChange={(v) => set((w) => void (w.button = v))}
+                  />
+                  <div class="start-sliders">
+                    <label class="field">
+                      <span>Warna tombol</span>
+                      <input type="color" value={welcome.startColor} onInput={(event) => set((w) => void (w.startColor = event.currentTarget.value))} />
+                    </label>
+                    <label class="field">
+                      <span>Warna tulisan</span>
+                      <input type="color" value={welcome.startInk} onInput={(event) => set((w) => void (w.startInk = event.currentTarget.value))} />
+                    </label>
+                  </div>
+                </>
+              )}
+              <div class="field">
+                <span>Letak dan ukuran tombol</span>
+                <small class="hint">
+                  {welcome.startShown
+                    ? 'Geser tombolnya di pratinjau ke tempat yang kamu mau, dan tarik bulatan di sudut kanan bawahnya untuk mengubah ukurannya; tulisannya ikut membesar. Garis putus-putus hanya terlihat di sini, tidak di tablet.'
+                    : 'Geser kotak bertuliskan “Tombol mulai” di pratinjau ke atas tombol pada desainmu, dan tarik bulatan di sudut kanan bawahnya untuk mengubah ukurannya. Kotak itu hanya terlihat di sini, tidak di tablet, dan ikut menempel pada desainmu di tablet mendatar maupun tegak.'}
+                </small>
+                {!backgroundFile && <small class="hint">Unggah desainmu dulu; {welcome.startShown ? 'tombolnya' : 'kotaknya'} muncul di pratinjau setelah itu.</small>}
+                <div class="start-sliders">
+                  <Slider label="Dari kiri" value={welcome.startX} min={0} max={100 - welcome.startW} step={0.5} format={(v) => `${v}%`} onChange={(v) => moveStart({ x: v })} />
+                  <Slider label="Dari atas" value={welcome.startY} min={0} max={100 - welcome.startH} step={0.5} format={(v) => `${v}%`} onChange={(v) => moveStart({ y: v })} />
+                  <Slider label="Lebar" value={welcome.startW} min={MIN_START} max={100} step={0.5} format={(v) => `${v}%`} onChange={(v) => moveStart({ w: v })} />
+                  <Slider label="Tinggi" value={welcome.startH} min={MIN_START} max={100} step={0.5} format={(v) => `${v}%`} onChange={(v) => moveStart({ h: v })} />
+                </div>
               </div>
-            </div>
+            </>
           )}
           {!custom && withFile && (
             <Slider

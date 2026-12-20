@@ -1,4 +1,6 @@
 import './admin.css';
+// The QR dialog of Riwayat and its row of buttons are styled there.
+import '../dashboard/dashboard.css';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { pairingStore } from '../lib/cloud/device';
 import { printer, usePrinter } from '../lib/printer/manager';
@@ -6,20 +8,16 @@ import { useSettings } from '../lib/settings';
 import { useStore } from '../lib/store';
 import { Overlay, ReceiptPaper } from '../ui/components';
 import { ArrowRightIcon, CameraIcon } from '../ui/icons';
-import { BoothSalesTab } from './BoothSalesTab';
-import { BoothTxTab } from './BoothTxTab';
 import { CloudTab } from './CloudTab';
 import { HistoryTab } from './HistoryTab';
 import { PrinterTab } from './PrinterTab';
+import { Readiness } from './Readiness';
 import { ReceiptTab } from './ReceiptTab';
 import { SessionTab } from './SessionTab';
-import { SummaryTab } from './SummaryTab';
 import { SystemTab } from './SystemTab';
 
+// Sales and the list of transactions are the dashboard's: a tablet only has what is set on the tablet itself.
 const TABS = [
-  { id: 'summary', label: 'Ringkasan', view: SummaryTab },
-  { id: 'sales', label: 'Dashboard', view: BoothSalesTab },
-  { id: 'transactions', label: 'Transaksi', view: BoothTxTab },
   { id: 'printer', label: 'Printer', view: PrinterTab },
   { id: 'session', label: 'Sesi & Kamera', view: SessionTab },
   { id: 'receipt', label: 'Struk', view: ReceiptTab },
@@ -31,7 +29,7 @@ const TABS = [
 /** The staff-only settings area, reached from the welcome screen with the PIN. */
 export function Admin({ onExit }: { onExit: () => void }) {
   // A tablet that is not paired yet can do nothing for guests, so it opens on the pairing tab.
-  const [tabId, setTabId] = useState<(typeof TABS)[number]['id']>(() => (pairingStore.get() ? 'summary' : 'cloud'));
+  const [tabId, setTabId] = useState<(typeof TABS)[number]['id']>(() => (pairingStore.get() ? 'printer' : 'cloud'));
   const state = usePrinter();
   const pairing = useStore(pairingStore);
   const { platform } = useSettings();
@@ -87,6 +85,7 @@ export function Admin({ onExit }: { onExit: () => void }) {
           ))}
         </div>
       </nav>
+      <Readiness />
       {/* Keyed by tab so each tab opens scrolled to its top. */}
       <div class="admin-body" key={tabId} role="tabpanel">
         <View />

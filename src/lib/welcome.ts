@@ -25,6 +25,11 @@ function words(value: unknown, fallback: string, max: number): string {
   return typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, max) : fallback;
 }
 
+/** A colour as a colour picker gives it (#rrggbb), in small letters. */
+function hex(value: unknown, fallback: string): string {
+  return typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value.trim()) ? value.trim().toLowerCase() : fallback;
+}
+
 /**
  * A file address a tablet may load: a web address on https (http only for a computer's own test server).
  * The dashboard's preview may also show a file not uploaded yet (blob:), which never reaches a tablet.
@@ -69,7 +74,7 @@ export function shownBackground(background: WelcomeBackground, media: string): W
   return (background === 'image' || background === 'video') && !(media && fitsBackground(media, background)) ? 'theme' : background;
 }
 
-/** The unseen start button of a design of the franchise's own, in percent of its picture or video. */
+/** The start button of a design of the franchise's own, in percent of its picture or video. */
 export interface StartArea {
   x: number;
   y: number;
@@ -156,6 +161,26 @@ export function touchBox(area: StartArea, cover: Box, screen: { width: number; h
 }
 
 /**
+ * A start button the booth draws itself: where the picture puts it, moved back onto the screen where the picture
+ * hangs over the edge there (and no bigger than the screen), so that all of it shows on a tablet of any shape.
+ */
+export function shownBox(area: StartArea, cover: Box, screen: { width: number; height: number }): Box {
+  const box = startBox(area, cover);
+  const width = Math.min(box.width, screen.width);
+  const height = Math.min(box.height, screen.height);
+  return { left: between(box.left, 0, screen.width - width), top: between(box.top, 0, screen.height - height), width, height };
+}
+
+/**
+ * How big the words on a drawn start button are, in pixels: as big as its height takes, and smaller where the words
+ * would not fit across. The headline type is about 0.62 of its size wide per letter.
+ */
+export function startFontSize(box: { width: number; height: number }, text: string): number {
+  const across = (box.width * 0.84) / (Math.max(3, text.length) * 0.62);
+  return Math.round(Math.max(10, Math.min(box.height * 0.42, across)));
+}
+
+/**
  * The welcome screen as saved by the franchise, with every gap and every value it cannot use replaced by the
  * default. A picture or video background without its file (or with a file of the other kind) falls back to the
  * theme. The file is kept for the other backgrounds too, so that switching back in the dashboard finds it again.
@@ -167,11 +192,11 @@ export function completeWelcome(saved: unknown, preview = false): WelcomeSetting
   const background = shownBackground(oneOf(source.background, BACKGROUNDS, fallback.background), media);
   const veil = Number(source.veil);
   const start = fitStart({ x: source.startX, y: source.startY, w: source.startW, h: source.startH });
-  // A design of one's own is its picture or video: without the file there is nothing to put the button on.
+  // A design of one's own is its picture or video: without the file there is no design to put the button on.
   const custom = oneOf(source.layout, LAYOUTS, fallback.layout) === 'custom' && (background === 'image' || background === 'video');
   return {
     background,
-    color: typeof source.color === 'string' && /^#[0-9a-f]{6}$/i.test(source.color.trim()) ? source.color.trim().toLowerCase() : fallback.color,
+    color: hex(source.color, fallback.color),
     media,
     veil: Number.isFinite(veil) ? Math.round(Math.min(MAX_VEIL, Math.max(0, veil))) : fallback.veil,
     ink: source.ink === 'light' ? 'light' : 'dark',
@@ -186,6 +211,9 @@ export function completeWelcome(saved: unknown, preview = false): WelcomeSetting
     startY: start.y,
     startW: start.w,
     startH: start.h,
+    startShown: source.startShown === true,
+    startColor: hex(source.startColor, fallback.startColor),
+    startInk: hex(source.startInk, fallback.startInk),
   };
 }
 

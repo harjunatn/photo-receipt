@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { applyRemote, completeOutlet, outletFromSettings } from '../src/lib/cloud/shared';
 import { DEFAULT_SETTINGS, type WelcomeSettings } from '../src/lib/settings';
-import { completeWelcome, coverBox, fitsBackground, fitStart, mediaAddress, mediaKind, mergeWelcome, startBox, startFromBox, startOf, touchBox, veilColor } from '../src/lib/welcome';
+import { completeWelcome, coverBox, fitsBackground, fitStart, mediaAddress, mediaKind, mergeWelcome, shownBox, startBox, startFontSize, startFromBox, startOf, touchBox, veilColor } from '../src/lib/welcome';
 
 const VIDEO = 'https://contoh.supabase.co/storage/v1/object/public/media/welcome/0b6c/latar.mp4';
 
@@ -42,6 +42,9 @@ describe('the welcome screen a franchise arranges', () => {
       startY: 68,
       startW: 30,
       startH: 16,
+      startShown: false,
+      startColor: '#0235fe',
+      startInk: '#ffffff',
     });
     expect(completeWelcome({ background: 'kaca', align: 'atas', place: 'kiri', ink: 'ungu', veil: -5, color: 'merah' })).toMatchObject({
       background: 'theme',
@@ -224,6 +227,40 @@ describe("a welcome screen of the franchise's own design", () => {
     const mine = { ...base, startX: 55 };
     const now = { ...base, startY: 80, startW: 40 };
     expect(startOf(mergeWelcome(mine, base, now))).toEqual({ x: 55, y: 80, w: 40, h: base.startH });
+  });
+
+  it('leaves the button to the design unless the franchise asks the booth to draw one, in its own words and colours', () => {
+    const plain = completeWelcome({ layout: 'custom', background: 'video', media: VIDEO });
+    expect([plain.startShown, plain.startColor, plain.startInk]).toEqual([false, '#0235fe', '#ffffff']);
+    const drawn = completeWelcome({ layout: 'custom', background: 'video', media: VIDEO, startShown: true, startColor: '#FF0066', startInk: '#101010', button: '  Ayo   foto  ' });
+    expect([drawn.startShown, drawn.startColor, drawn.startInk, drawn.button]).toEqual([true, '#ff0066', '#101010', 'Ayo foto']);
+    // Only a real yes draws it, and only a colour a picker gives is taken.
+    const odd = completeWelcome({ layout: 'custom', background: 'video', media: VIDEO, startShown: 'ya', startColor: 'red', startInk: 'url(x)' });
+    expect([odd.startShown, odd.startColor, odd.startInk]).toEqual([false, '#0235fe', '#ffffff']);
+  });
+
+  it('keeps a button it draws wholly on the screen, where an unseen one goes with the picture over the edge', () => {
+    const area = { x: 60, y: 70, w: 25, h: 12 };
+    // On the screen the design was made for, it is where the picture puts it.
+    expect(shownBox(area, coverBox(WIDE, DESIGN), WIDE)).toEqual(startBox(area, coverBox(WIDE, DESIGN)));
+    // Standing up, the picture hangs over the right edge with the button: the button is moved back in, its size kept.
+    const upright = coverBox(UPRIGHT, DESIGN);
+    const box = shownBox(area, upright, UPRIGHT);
+    expect(box.left).toBeCloseTo(288);
+    expect(box.top).toBeCloseTo(896);
+    expect(box.width).toBeCloseTo(512);
+    expect(box.left + box.width).toBeLessThanOrEqual(800);
+    // One wider than the screen is as wide as the screen.
+    expect(shownBox({ x: 20, y: 70, w: 60, h: 12 }, upright, UPRIGHT)).toMatchObject({ left: 0, width: 800 });
+  });
+
+  it('writes on a button it draws as big as the button takes, smaller for more words', () => {
+    const box = { width: 384, height: 128 };
+    expect(startFontSize(box, 'Mulai')).toBe(54);
+    expect(startFontSize(box, 'Mulai foto')).toBe(52);
+    expect(startFontSize(box, 'Ketuk di sini untuk foto')).toBeLessThan(26);
+    // Never too small to read, however small the button.
+    expect(startFontSize({ width: 40, height: 20 }, 'Ketuk di sini untuk foto')).toBe(10);
   });
 });
 

@@ -40,8 +40,8 @@ export type WelcomeAlign = 'left' | 'center' | 'right';
 export type WelcomePlace = 'top' | 'middle' | 'bottom';
 /**
  * Who lays the welcome screen out. 'template': the booth draws the outlet's name, the price and the start button over
- * the background. 'custom': the franchise's own picture or video is the whole screen, button and all, and the booth
- * only lays an unseen start button over the one drawn there.
+ * the background. 'custom': the franchise's own picture or video is the whole screen, and the booth adds nothing but
+ * the start button: unseen, over the one drawn in the design, or drawn by the booth where the design has none.
  */
 export type WelcomeLayout = 'template' | 'custom';
 
@@ -69,13 +69,20 @@ export interface WelcomeSettings {
   prints: boolean;
   layout: WelcomeLayout;
   /**
-   * For 'custom': where the unseen start button lies, in percent of the picture or video (from its left, from its top,
+   * For 'custom': where the start button lies, in percent of the picture or video (from its left, from its top,
    * wide, high). Tied to the picture, not to the screen, so it stays on the button drawn there on any tablet.
    */
   startX: number;
   startY: number;
   startW: number;
   startH: number;
+  /**
+   * For 'custom': the booth draws the start button itself, filling the area above, with the words of `button` in
+   * these two colours. Off for a design that has its button drawn in it.
+   */
+  startShown: boolean;
+  startColor: string;
+  startInk: string;
 }
 
 export interface Settings {
@@ -242,6 +249,9 @@ export const DEFAULT_SETTINGS: Settings = {
     startY: 68,
     startW: 30,
     startH: 16,
+    startShown: false,
+    startColor: '#0235fe',
+    startInk: '#ffffff',
   },
   session: {
     countdownSec: 3,

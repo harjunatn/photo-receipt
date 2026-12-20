@@ -162,6 +162,14 @@ html.booth .admin .tab.on {
   color: var(--lime);
 }
 
+/* What must be put right before guests arrive, between the tabs and the open tab. */
+html.booth .admin .admin-alerts {
+  display: grid;
+  flex: none;
+  gap: 10px;
+  padding: 16px var(--gutter) 0;
+}
+
 /* ---------- Page and cards ---------- */
 
 html.booth .admin .admin-body {
