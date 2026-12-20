@@ -155,7 +155,14 @@ describe('schema', () => {
     await fresh.exec(SUPABASE);
     await fresh.exec(SCHEMA);
     const config = (await fresh.query<{ config: unknown }>('select config from platform')).rows[0].config;
-    expect(config).toEqual({ name: 'Hello Snaply', watermark: 'didukung oleh Hello Snaply', receiptLine: '@hellosnaply', graceDays: 7 });
+    expect(config).toEqual({ name: 'Hello Snaply', watermark: 'didukung oleh Hello Snaply', receiptLine: 'in collaboration with @hellosnaply', graceDays: 7 });
+    // A platform still on the old default line gets the new wording when the file is run again; a line the owner wrote stays.
+    await fresh.exec(`update platform set config = config || '{"receiptLine":"@hellosnaply"}'`);
+    await fresh.exec(SCHEMA);
+    expect((await fresh.query<{ line: string }>(`select config ->> 'receiptLine' line from platform`)).rows[0].line).toBe('in collaboration with @hellosnaply');
+    await fresh.exec(`update platform set config = config || '{"receiptLine":"@jepretin"}'`);
+    await fresh.exec(SCHEMA);
+    expect((await fresh.query<{ line: string }>(`select config ->> 'receiptLine' line from platform`)).rows[0].line).toBe('@jepretin');
     await fresh.close();
   });
 
@@ -284,7 +291,14 @@ describe('one franchise cannot reach another', () => {
     // Ani unpaired her own tablet just now; it pairs again like any other.
     const [device] = await rows(`select code, pin from devices where name = 'Tablet Ani'`);
     expect(await one(`select device_sync($1) r`, [tokenA])).toEqual({ error: 'unpaired' });
-    tokenA = (await one('select device_pair($1, $2) r', [device.code, device.pin])).token;
+    const first = await one('select device_pair($1, $2) r', [device.code, device.pin]);
+    expect(first.replaced).toBe(false);
+    // One booth is active on one device: pairing a second one with the same code cuts the first off, and says so.
+    const second = await one('select device_pair($1, $2) r', [device.code, device.pin]);
+    expect(second.replaced).toBe(true);
+    expect(await one(`select device_sync($1) r`, [first.token])).toEqual({ error: 'unpaired' });
+    expect((await one(`select device_sync($1) r`, [second.token])).error).toBeUndefined();
+    tokenA = second.token;
   });
 
   it("lets an admin write only what a dashboard needs: no codes, tokens or other tenants' devices", async () => {

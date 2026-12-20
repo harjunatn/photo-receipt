@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import { applyRemote } from '../lib/cloud/shared';
 import { DEFAULT_SETTINGS, hasOwnAccent, type Settings } from '../lib/settings';
-import { completeWelcome, PREVIEW_MESSAGE, PREVIEW_READY, type WelcomePreviewMessage } from '../lib/welcome';
+import { completeWelcome, PREVIEW_MESSAGE, PREVIEW_READY, PREVIEW_START, type WelcomePreviewMessage } from '../lib/welcome';
 import { AttractView } from './Attract';
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -19,7 +19,7 @@ export function previewSettings(message: Pick<WelcomePreviewMessage, 'outlet' | 
  * dashboard sends and does nothing else: no pairing, no printer, no syncing, nothing saved in this browser.
  */
 export function WelcomePreview() {
-  const [shown, setShown] = useState<{ settings: Settings; title: string } | null>(null);
+  const [shown, setShown] = useState<{ settings: Settings; title: string; editStart: boolean } | null>(null);
 
   useEffect(() => {
     const listen = (event: MessageEvent) => {
@@ -28,7 +28,7 @@ export function WelcomePreview() {
       if (!isObject(data) || data.type !== PREVIEW_MESSAGE) return;
       const settings = previewSettings({ outlet: data.outlet, platform: data.platform });
       const franchise = typeof data.franchise === 'string' ? data.franchise : '';
-      setShown({ settings, title: settings.brand.title.trim() || franchise.trim() || settings.platform.name });
+      setShown({ settings, title: settings.brand.title.trim() || franchise.trim() || settings.platform.name, editStart: data.editStart === true });
     };
     window.addEventListener('message', listen);
     if (window.parent !== window) window.parent.postMessage({ type: PREVIEW_READY }, location.origin);
@@ -56,6 +56,8 @@ export function WelcomePreview() {
         onStart={() => undefined}
         onAdmin={() => undefined}
         preview
+        // The dashboard hears where the start area of a design of the franchise's own was dragged to.
+        onMoveStart={shown.editStart ? (area) => window.parent.postMessage({ type: PREVIEW_START, ...area }, location.origin) : undefined}
       />
       {watermark && <div class="platform-mark">{watermark}</div>}
     </>

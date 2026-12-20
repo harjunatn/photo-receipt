@@ -38,6 +38,12 @@ export function includesVideos(pkg: PackageDef): boolean {
 export type WelcomeBackground = 'theme' | 'color' | 'image' | 'video';
 export type WelcomeAlign = 'left' | 'center' | 'right';
 export type WelcomePlace = 'top' | 'middle' | 'bottom';
+/**
+ * Who lays the welcome screen out. 'template': the booth draws the outlet's name, the price and the start button over
+ * the background. 'custom': the franchise's own picture or video is the whole screen, button and all, and the booth
+ * only lays an unseen start button over the one drawn there.
+ */
+export type WelcomeLayout = 'template' | 'custom';
 
 /** The welcome screen as the franchise arranged it in its dashboard; the same on all its tablets. */
 export interface WelcomeSettings {
@@ -61,6 +67,15 @@ export interface WelcomeSettings {
   ribbon: boolean;
   /** Sample prints of the first frames. */
   prints: boolean;
+  layout: WelcomeLayout;
+  /**
+   * For 'custom': where the unseen start button lies, in percent of the picture or video (from its left, from its top,
+   * wide, high). Tied to the picture, not to the screen, so it stays on the button drawn there on any tablet.
+   */
+  startX: number;
+  startY: number;
+  startW: number;
+  startH: number;
 }
 
 export interface Settings {
@@ -186,6 +201,8 @@ export interface Settings {
     receiptLine: string;
     /** This franchise's guests are offered an AI version of a photo; the booth then also sends the photos without their frame. */
     ai: boolean;
+    /** Hours a tablet may go without reaching the dashboard before it stops taking guests; 0 = no limit. */
+    offlineHours: number;
   };
 }
 
@@ -220,6 +237,11 @@ export const DEFAULT_SETTINGS: Settings = {
     button: 'Mulai foto',
     ribbon: true,
     prints: true,
+    layout: 'template',
+    startX: 35,
+    startY: 68,
+    startW: 30,
+    startH: 16,
   },
   session: {
     countdownSec: 3,
@@ -320,8 +342,9 @@ export const DEFAULT_SETTINGS: Settings = {
   platform: {
     name: 'Hello Snaply',
     watermark: 'didukung oleh Hello Snaply',
-    receiptLine: '@hellosnaply',
+    receiptLine: 'in collaboration with @hellosnaply',
     ai: false,
+    offlineHours: 0,
   },
 };
 

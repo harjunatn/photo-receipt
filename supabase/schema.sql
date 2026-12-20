@@ -41,8 +41,14 @@ insert into public.platform (id) values (1) on conflict (id) do nothing;
 -- Nilai awal, sama dengan bawaan di aplikasi, supaya tablet, dashboard dan halaman unduh tamu memakai
 -- nilai yang sama sebelum superadmin mengubahnya di Pengaturan platform.
 update public.platform
-  set config = '{"name": "Hello Snaply", "watermark": "didukung oleh Hello Snaply", "receiptLine": "@hellosnaply", "graceDays": 7}'::jsonb
+  set config = '{"name": "Hello Snaply", "watermark": "didukung oleh Hello Snaply", "receiptLine": "in collaboration with @hellosnaply", "graceDays": 7}'::jsonb
   where id = 1 and config = '{}'::jsonb;
+-- Baris merek yang masih persis bawaan lama ("@hellosnaply") menjadi keterangan kolaborasi: franchise yang memakai
+-- mereknya sendiri tidak lagi terlihat punya dua akun, dan tetap jelas aplikasi ini milik siapa. Baris yang sudah
+-- diganti superadmin di Pengaturan platform tidak disentuh.
+update public.platform
+  set config = jsonb_set(config, '{receiptLine}', '"in collaboration with @hellosnaply"'::jsonb)
+  where id = 1 and config ->> 'receiptLine' = '@hellosnaply';
 
 drop trigger if exists platform_touch on public.platform;
 create trigger platform_touch before update on public.platform
@@ -79,7 +85,7 @@ alter table public.franchises add column if not exists ai_enabled boolean not nu
 -- (wallet_choose) dan menyetujui biayanya saat itu; superadmin bisa menghentikannya untuk satu franchise
 -- (wallet_blocked), dan franchise yang dihentikan tidak pernah wallet_enabled.
 alter table public.franchises add column if not exists wallet_enabled boolean not null default false;
--- Baris merek platform di bagian paling bawah struk (misalnya "@hellosnaply"). Menyala untuk semua franchise;
+-- Baris merek platform di bagian paling bawah struk (misalnya "in collaboration with @hellosnaply"). Menyala untuk semua franchise;
 -- superadmin bisa mematikannya untuk franchise yang memakai mereknya sendiri. Tabletnya lalu menerima baris
 -- kosong, sehingga struk, video slideshow, dan versi korannya tercetak tanpa baris itu.
 alter table public.franchises add column if not exists receipt_line boolean not null default true;
@@ -813,7 +819,9 @@ as $$
   select encode(sha256(convert_to(p_token, 'UTF8')), 'hex');
 $$;
 
--- Memasangkan tablet. Memasangkan ulang membuat token baru, sehingga tablet lama dengan kode yang sama terputus.
+-- Memasangkan tablet. Satu booth hanya aktif di satu perangkat: memasangkan ulang membuat token baru, sehingga
+-- perangkat lama dengan kode yang sama terputus pada sinkronisasi berikutnya (paling lama semenit). 'replaced'
+-- memberi tahu perangkat baru bahwa ada sambungan lama yang baru saja diputusnya.
 create or replace function public.device_pair(p_code text, p_pin text)
 returns jsonb
 language plpgsql security definer set search_path = public
@@ -841,7 +849,8 @@ begin
   update devices
     set token_hash = token_hash(t), pin_fails = 0, paired_at = now(), last_seen_at = now()
     where id = d.id;
-  return jsonb_build_object('token', t, 'id', d.id, 'name', d.name, 'code', d.code, 'settings', d.settings);
+  return jsonb_build_object('token', t, 'id', d.id, 'name', d.name, 'code', d.code, 'settings', d.settings,
+                            'replaced', d.token_hash is not null);
 end;
 $$;
 

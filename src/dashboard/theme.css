@@ -1154,6 +1154,19 @@ html.dashboard .welcome-preview iframe {
   pointer-events: none;
 }
 
+/* Only while the start area of a design of the franchise's own is dragged in it. */
+html.dashboard .welcome-preview.editing iframe {
+  pointer-events: auto;
+}
+
+/* The four sliders that place the start area by number, two beside two. */
+html.dashboard .start-sliders {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 16px;
+  margin-top: 8px;
+}
+
 /* Nine spots for the words, laid out like the screen. */
 html.dashboard .spot-grid {
   display: grid;

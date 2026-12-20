@@ -1,7 +1,7 @@
 import { CardFlow } from '../ui/CardFlow';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { NumberField, TextField } from '../admin/fields';
-import { AI_EDIT_COST_RP, type PlatformConfig } from '../lib/cloud/shared';
+import { AI_EDIT_COST_RP, MAX_OFFLINE_HOURS, type PlatformConfig } from '../lib/cloud/shared';
 import { formatRupiah } from '../lib/settings';
 import { toast } from '../ui/components';
 import type { AdminApi, AiExamples, AiStatus } from './api';
@@ -72,9 +72,9 @@ export function PlatformSettings({ admin }: AdminPageProps) {
           />
           <TextField
             label="Baris paling bawah struk"
-            hint="Tercetak di setiap struk semua franchise dan ikut di foto yang diunduh, misalnya akun media sosialmu. Kosongkan kalau tidak ingin ada."
+            hint="Tercetak di setiap struk semua franchise, ikut di foto yang diunduh dan di versi korannya. Tulis sebagai keterangan, bukan merek kedua, supaya franchise yang punya merek sendiri tidak terlihat punya dua akun. Kosongkan kalau tidak ingin ada."
             value={draft.receiptLine}
-            placeholder="@hellosnaply"
+            placeholder="in collaboration with @hellosnaply"
             onChange={(v) => setDraft({ ...draft, receiptLine: v })}
           />
         </section>
@@ -128,6 +128,14 @@ export function PlatformSettings({ admin }: AdminPageProps) {
             onChange={(v) => setDraft({ ...draft, graceDays: Math.round(v) })}
           />
           <p class="hint">Tanggal langganan tiap franchise diatur di menu Franchise → Atur.</p>
+          <NumberField
+            label="Batas offline tablet (jam)"
+            hint="Tablet yang tidak tersambung ke dashboard lebih lama dari ini berhenti menerima tamu sampai tersambung lagi. Satu booth hanya aktif di satu perangkat (memasang di perangkat kedua memutus yang pertama); batas ini mencegah perangkat pertama terus dipakai dengan internet dimatikan. Isi 0 kalau tidak dibatasi."
+            value={draft.offlineHours}
+            min={0}
+            max={MAX_OFFLINE_HOURS}
+            onChange={(v) => setDraft({ ...draft, offlineHours: Math.round(v) })}
+          />
         </section>
 
         <PlanEditor admin={admin} />

@@ -43,9 +43,10 @@ export function CloudTab() {
       setCode('');
       setPin('');
       toast(
-        result.restored
+        (result.restored
           ? 'Tablet terpasang. Pengaturan printer, sesi & kamera, teks struk, riwayat dan PIN petugas dari tablet sebelumnya dipakai di sini.'
-          : 'Tablet terpasang ke dashboard.',
+          : 'Tablet terpasang ke dashboard.') +
+          (result.replaced ? ' Sambungan lama booth ini diputus: satu booth hanya aktif di satu perangkat.' : ''),
       );
     }
   };
@@ -165,7 +166,12 @@ export function CloudTab() {
               satu tablet: memasangkan tablet lain dengan kode yang sama melepas tablet sebelumnya, dan tablet ini memakai
               pengaturan printer, sesi & kamera, teks struk, riwayat dan PIN petugas dari tablet itu.
             </p>
-            {sync.revoked && <p class="banner err">Tablet ini dilepas atau dinonaktifkan dari dashboard. Pasangkan lagi untuk melanjutkan.</p>}
+            {sync.revoked && (
+              <p class="banner err">
+                Booth tablet ini dipasang di perangkat lain, dilepas, atau dinonaktifkan dari dashboard. Satu booth hanya aktif di satu
+                perangkat; pasangkan lagi untuk memakainya di sini.
+              </p>
+            )}
             <label class="field">
               <span>Kode perangkat</span>
               <input

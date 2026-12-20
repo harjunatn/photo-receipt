@@ -128,7 +128,7 @@ describe('the name a booth shows', () => {
     const { platform, ...outlet } = DEFAULT_SETTINGS;
     expect(JSON.stringify(outlet).toLowerCase()).not.toContain('snaply');
     // The platform's own name is meant to be seen at every franchise (the owner chose Hello Snaply as its default).
-    expect(platform).toMatchObject({ name: 'Hello Snaply', watermark: 'didukung oleh Hello Snaply', receiptLine: '@hellosnaply' });
+    expect(platform).toMatchObject({ name: 'Hello Snaply', watermark: 'didukung oleh Hello Snaply', receiptLine: 'in collaboration with @hellosnaply' });
   });
 });
 

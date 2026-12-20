@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
-import { pairingStore } from '../lib/cloud/device';
+import { lastHeardStore, pairingStore } from '../lib/cloud/device';
+import { offlineTooLong } from '../lib/cloud/shared';
 import { isInstalled } from '../lib/kiosk';
 import { usePrinter } from '../lib/printer/manager';
 import { transportSupported } from '../lib/printer/transports';
@@ -12,6 +13,7 @@ export function SummaryTab() {
   const settings = useSettings();
   const printer = usePrinter();
   const paired = useStore(pairingStore) !== null;
+  const heard = useStore(lastHeardStore);
   const [camera, setCamera] = useState<PermissionState | null>(null);
 
   useEffect(() => {
@@ -23,6 +25,9 @@ export function SummaryTab() {
 
   const problems: string[] = [];
   if (!paired) problems.push('Tablet ini belum disambungkan ke dashboard, jadi tamu belum bisa memulai sesi. Sambungkan di tab Sambungan.');
+  else if (offlineTooLong(heard, settings.platform.offlineHours, Date.now())) {
+    problems.push(`Tablet ini sudah lebih dari ${settings.platform.offlineHours} jam tidak tersambung ke dashboard, jadi berhenti menerima tamu. Sambungkan ke internet, lalu tekan Sinkronkan sekarang di tab Sambungan.`);
+  }
   if (camera === 'denied') {
     problems.push('Izin kamera ditolak. Ketuk ikon gembok/pengaturan di bilah alamat Chrome → Izin → Kamera → Izinkan.');
   }

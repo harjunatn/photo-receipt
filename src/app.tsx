@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { Admin } from './admin/Admin';
-import { pairingStore, refetchSettings, setBoothIdle, subscriptionStore } from './lib/cloud/device';
-import { boothTitle, cloudConfigured, newShareCode, subscriptionState } from './lib/cloud/shared';
+import { lastHeardStore, pairingStore, refetchSettings, setBoothIdle, subscriptionStore } from './lib/cloud/device';
+import { boothTitle, cloudConfigured, newShareCode, offlineTooLong, subscriptionState } from './lib/cloud/shared';
 import { useIdle } from './lib/kiosk';
 import type { PayMethod } from './lib/log';
 import { activeFrames, customFramesStore, type FrameDef } from './lib/receipt/frames';
@@ -122,6 +122,8 @@ export function App() {
     // Nor does a booth whose franchise's subscription has run out or was stopped.
     const subscription = subscriptionState(subscriptionStore.get());
     if (subscription === 'expired' || subscription === 'suspended') return;
+    // Nor one that has been out of the dashboard's reach for longer than the platform allows.
+    if (offlineTooLong(lastHeardStore.get(), settings.platform.offlineHours, Date.now())) return;
     sound.unlock();
     if (frames.length === 1) pickFrame(frames[0]);
     else setScreen('frames');

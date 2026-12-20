@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { applyRemote, completeOutlet, outletFromSettings } from '../src/lib/cloud/shared';
 import { DEFAULT_SETTINGS, type WelcomeSettings } from '../src/lib/settings';
-import { completeWelcome, fitsBackground, mediaAddress, mediaKind, mergeWelcome, veilColor } from '../src/lib/welcome';
+import { completeWelcome, coverBox, fitsBackground, fitStart, mediaAddress, mediaKind, mergeWelcome, startBox, startFromBox, startOf, touchBox, veilColor } from '../src/lib/welcome';
 
 const VIDEO = 'https://contoh.supabase.co/storage/v1/object/public/media/welcome/0b6c/latar.mp4';
 
@@ -37,6 +37,11 @@ describe('the welcome screen a franchise arranges', () => {
       button: 'x'.repeat(24),
       ribbon: false,
       prints: true,
+      layout: 'template',
+      startX: 35,
+      startY: 68,
+      startW: 30,
+      startH: 16,
     });
     expect(completeWelcome({ background: 'kaca', align: 'atas', place: 'kiri', ink: 'ungu', veil: -5, color: 'merah' })).toMatchObject({
       background: 'theme',
@@ -160,6 +165,65 @@ describe('saving the welcome screen from a page opened a while ago', () => {
     // A picture tried here, then the colour after all: kept to go back to, as the page has it.
     const tried: WelcomeSettings = { ...base, background: 'color', media: Z };
     expect(mergeWelcome(tried, base, base)).toEqual(tried);
+  });
+});
+
+describe("a welcome screen of the franchise's own design", () => {
+  const WIDE = { width: 1280, height: 800 };
+  const UPRIGHT = { width: 800, height: 1280 };
+  const DESIGN = { width: 1920, height: 1200 };
+
+  it('needs its picture or video: without the file the template shows', () => {
+    expect(completeWelcome({ layout: 'custom', background: 'video', media: VIDEO }).layout).toBe('custom');
+    expect(completeWelcome({ layout: 'custom', background: 'video' }).layout).toBe('template');
+    expect(completeWelcome({ layout: 'custom', background: 'color', media: VIDEO }).layout).toBe('template');
+    expect(completeWelcome({ layout: 'bebas', background: 'video', media: VIDEO }).layout).toBe('template');
+  });
+
+  it('keeps the start button inside the picture, and big enough for a finger', () => {
+    expect(fitStart({ x: 90, y: -5, w: 30, h: 1 })).toEqual({ x: 70, y: 0, w: 30, h: 4 });
+    expect(fitStart({ x: 12.34, y: 56.78, w: 200, h: 20 })).toEqual({ x: 0, y: 56.8, w: 100, h: 20 });
+    expect(fitStart({ x: 'kiri', y: null, w: NaN, h: undefined })).toEqual(startOf(DEFAULT_SETTINGS.welcome));
+    const saved = completeWelcome({ layout: 'custom', background: 'video', media: VIDEO, startX: 60, startY: 70, startW: 25, startH: 12 });
+    expect(startOf(saved)).toEqual({ x: 60, y: 70, w: 25, h: 12 });
+  });
+
+  it('lies on the button drawn in the picture, on a tablet on its side and on one standing up', () => {
+    const area = { x: 60, y: 70, w: 25, h: 12 };
+    // The same shape as the screen: the picture fills it exactly.
+    const wide = coverBox(WIDE, DESIGN);
+    expect(wide).toEqual({ left: 0, top: 0, width: 1280, height: 800 });
+    expect(startBox(area, wide)).toEqual({ left: 768, top: 560, width: 320, height: 96 });
+    // Standing up, the picture is as high as the screen and cut off left and right; the button moves with it.
+    const upright = coverBox(UPRIGHT, DESIGN);
+    expect(upright).toEqual({ left: -624, top: 0, width: 2048, height: 1280 });
+    const box = startBox(area, upright);
+    expect(box.left).toBeCloseTo(604.8);
+    expect(box.top).toBeCloseTo(896);
+    expect(box.width).toBeCloseTo(512);
+    // What a guest can touch is the part of it on the screen.
+    const touch = touchBox(area, upright, UPRIGHT);
+    expect(touch.left).toBeCloseTo(604.8);
+    expect(touch.width).toBeCloseTo(195.2);
+  });
+
+  it('gives the whole screen to start on when the screen cuts the button off the picture', () => {
+    const upright = coverBox(UPRIGHT, DESIGN);
+    expect(touchBox({ x: 80, y: 70, w: 15, h: 12 }, upright, UPRIGHT)).toEqual({ left: 0, top: 0, width: 800, height: 1280 });
+  });
+
+  it('turns a box dragged in the preview back into the same place on the picture', () => {
+    const upright = coverBox(UPRIGHT, DESIGN);
+    const area = { x: 40, y: 70, w: 20, h: 12 };
+    expect(startFromBox(startBox(area, upright), upright)).toEqual(area);
+    expect(startFromBox(startBox(area, coverBox(WIDE, DESIGN)), coverBox(WIDE, DESIGN))).toEqual(area);
+  });
+
+  it('is saved over what another admin saved meanwhile only where this page changed it', () => {
+    const base = completeWelcome({ layout: 'custom', background: 'video', media: VIDEO, startX: 10, startY: 10 });
+    const mine = { ...base, startX: 55 };
+    const now = { ...base, startY: 80, startW: 40 };
+    expect(startOf(mergeWelcome(mine, base, now))).toEqual({ x: 55, y: 80, w: 40, h: base.startH });
   });
 });
 

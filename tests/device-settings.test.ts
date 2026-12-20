@@ -163,7 +163,7 @@ describe('a tablet backing up and taking over device settings', () => {
     const { settingsStore, device, settle } = await freshTablet();
     expect(settingsStore.get().admin.pin).toBe(DEFAULT_SETTINGS.admin.pin);
 
-    await expect(device.pairDevice('ABC123', '111111')).resolves.toEqual({ error: '', restored: true });
+    await expect(device.pairDevice('ABC123', '111111')).resolves.toEqual({ error: '', restored: true, replaced: false });
     expect(deviceSettingsOf(settingsStore.get())).toEqual(deviceSettingsOf(setUpBooth()));
     await settle();
     // Nothing changed on the tablet, so nothing is sent back.
@@ -175,7 +175,7 @@ describe('a tablet backing up and taking over device settings', () => {
     const { settingsStore, device, settle } = await freshTablet();
     settingsStore.replace(setUpBooth());
 
-    await expect(device.pairDevice('ABC123', '111111')).resolves.toEqual({ error: '', restored: false });
+    await expect(device.pairDevice('ABC123', '111111')).resolves.toEqual({ error: '', restored: false, replaced: false });
     expect(settingsStore.get().admin.pin).toBe('4321');
     await settle();
     expect(server.saves()).toHaveLength(1);

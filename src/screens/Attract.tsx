@@ -1,12 +1,13 @@
-import { useEffect, useState } from 'preact/hooks';
-import { pairingStore, subscriptionStore } from '../lib/cloud/device';
-import { boothTitle, cloudConfigured, ribbonText, subscriptionState } from '../lib/cloud/shared';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { lastHeardStore, pairingStore, subscriptionStore, syncState } from '../lib/cloud/device';
+import { boothTitle, cloudConfigured, offlineTooLong, ribbonText, subscriptionState } from '../lib/cloud/shared';
 import { usePrinter } from '../lib/printer/manager';
 import { activeFrames } from '../lib/receipt/frames';
 import { useFramePreviews } from '../lib/receipt/previews';
 import { formatRupiah, useSettings, type Settings } from '../lib/settings';
 import { useStore } from '../lib/store';
-import { useWelcomeMedia, veilColor } from '../lib/welcome';
+import { coverBox, startOf, touchBox, useWelcomeMedia, veilColor, type Box, type StartArea } from '../lib/welcome';
+import { StartEditor } from './StartEditor';
 
 interface Props {
   onStart: () => void;
@@ -48,7 +49,7 @@ function playMuted(video: HTMLVideoElement | null): void {
 }
 
 /** Why the booth cannot take a guest yet, or 'ready' when it can. */
-export type AttractState = 'unconfigured' | 'unpaired' | 'expired' | 'suspended' | 'no-prices' | 'ready';
+export type AttractState = 'unconfigured' | 'unpaired' | 'expired' | 'suspended' | 'offline' | 'no-prices' | 'ready';
 
 /** The idle screen guests see first: what this is, what it costs, and one big button. */
 export function Attract({ onStart, onAdmin }: Props) {
@@ -60,12 +61,18 @@ export function Attract({ onStart, onAdmin }: Props) {
   // A booth's own package ends at a minute, not at midnight: look again when it does, so the button goes with it.
   const [, lookAgain] = useState(0);
   const endsAt = subscribed?.perBooth && subscribed.boothUntil ? Date.parse(subscribed.boothUntil) : 0;
+  // So does the time a tablet may stay out of the dashboard's reach.
+  const heard = useStore(lastHeardStore);
+  const revoked = useStore(syncState).revoked;
+  const offlineHours = settings.platform.offlineHours;
+  const silentAt = pairing && heard !== null && offlineHours > 0 ? heard + offlineHours * 3_600_000 : 0;
   useEffect(() => {
-    const wait = endsAt - Date.now();
-    if (!(wait > 0) || wait > 24 * 3_600_000) return;
-    const timer = setTimeout(() => lookAgain((n) => n + 1), wait + 1000);
-    return () => clearTimeout(timer);
-  }, [endsAt]);
+    const timers = [endsAt, silentAt]
+      .map((at) => at - Date.now())
+      .filter((wait) => wait > 0 && wait <= 24 * 3_600_000)
+      .map((wait) => setTimeout(() => lookAgain((n) => n + 1), wait + 1000));
+    return () => timers.forEach(clearTimeout);
+  }, [endsAt, silentAt]);
   const hasPrices = settings.packages.some((p) => p.active);
   const state: AttractState = !cloudConfigured
     ? 'unconfigured'
@@ -73,9 +80,11 @@ export function Attract({ onStart, onAdmin }: Props) {
       ? 'unpaired'
       : subscription === 'expired' || subscription === 'suspended'
         ? subscription
-        : hasPrices
-          ? 'ready'
-          : 'no-prices';
+        : offlineTooLong(heard, offlineHours, Date.now())
+          ? 'offline'
+          : hasPrices
+            ? 'ready'
+            : 'no-prices';
   const title = boothTitle(settings, pairing ? (pairing.franchise ?? '') : null);
   const printerDot = printer.status === 'connected' || printer.status === 'printing' ? 'on' : printer.status === 'connecting' ? 'busy' : '';
 
@@ -85,6 +94,8 @@ export function Attract({ onStart, onAdmin }: Props) {
       title={title}
       state={state}
       ownPackage={subscribed?.perBooth === true}
+      takenOver={revoked}
+      offlineHours={offlineHours}
       printerDot={printerDot}
       onStart={onStart}
       onAdmin={onAdmin}
@@ -102,11 +113,17 @@ export function AttractView(props: {
   state: AttractState;
   /** This booth runs on a package of its own, so a stopped booth is told where to switch one on. */
   ownPackage?: boolean;
+  /** The server just told this tablet its pairing is gone: the booth was paired on another device, or let go of in the dashboard. */
+  takenOver?: boolean;
+  /** The platform's offline limit, for the words of a booth stopped by it. */
+  offlineHours?: number;
   printerDot: '' | 'on' | 'busy';
   onStart: () => void;
   onAdmin: () => void;
   /** The dashboard's preview: nothing is kept in this browser. */
   preview?: boolean;
+  /** In the preview: the start area of a design of the franchise's own was dragged or resized. */
+  onMoveStart?: (area: StartArea) => void;
 }) {
   const { settings, title, state } = props;
   const welcome = settings.welcome;
@@ -117,6 +134,39 @@ export function AttractView(props: {
   // A file the browser cannot show (removed from the server, say) leaves the theme as it is, without a veil over nothing.
   const [broken, setBroken] = useState('');
   const media = loaded === broken ? '' : loaded;
+  // A design of the franchise's own: its picture or video is the whole screen, and the booth draws nothing over it but
+  // an unseen start button. Without the file on the screen (still on its way, or lost) the template stands in, so a
+  // guest can always start; it waits a moment first, so that it does not flash up before the design every time the
+  // welcome screen comes back.
+  const wantsCustom = welcome.layout === 'custom' && withFile;
+  const custom = wantsCustom && media !== '';
+  const [waited, setWaited] = useState(false);
+  useEffect(() => {
+    if (!wantsCustom) return;
+    setWaited(false);
+    const timer = setTimeout(() => setWaited(true), 2000);
+    return () => clearTimeout(timer);
+  }, [wantsCustom, welcome.media]);
+  // The booth's own words and button: not over a design of the franchise's own, nor in the moment before it shows.
+  const template = !custom && !(wantsCustom && !waited);
+  // The start button is tied to the picture, which is cut off differently on every shape of screen: where it lies is
+  // worked out from the size of both.
+  const root = useRef<HTMLDivElement>(null);
+  const [screen, setScreen] = useState<{ width: number; height: number } | null>(null);
+  useLayoutEffect(() => {
+    const element = root.current;
+    if (!element) return;
+    const measure = () => setScreen({ width: element.clientWidth, height: element.clientHeight });
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  const [natural, setNatural] = useState<{ of: string; width: number; height: number } | null>(null);
+  const sized = (width: number, height: number) => {
+    if (width > 0 && height > 0) setNatural({ of: media, width, height });
+  };
+  const cover = custom && screen && natural?.of === media ? coverBox(screen, natural) : null;
   const showcase = activeFrames(settings.frames.active).slice(0, 3);
   // The sample prints are only drawn when they are shown.
   const previews = useFramePreviews(welcome.prints ? showcase : [], settings);
@@ -130,18 +180,70 @@ export function AttractView(props: {
     `welcome-${welcome.align}`,
     `welcome-${welcome.place}`,
     `ink-${welcome.ink}`,
-    welcome.prints ? '' : 'no-prints',
+    welcome.prints && !custom ? '' : 'no-prints',
     welcome.background === 'theme' ? '' : 'own-background',
+    custom ? 'custom' : '',
   ];
 
+  // Why the booth takes no guest right now, in words for staff; nothing while it is open.
+  const notice =
+    state === 'unconfigured' ? (
+      <p class="banner err">Aplikasi ini belum disambungkan ke Supabase. Isi alamat dan kuncinya di Vercel, lalu deploy ulang.</p>
+    ) : state === 'unpaired' ? (
+      <p class="banner">
+        {props.takenOver
+          ? 'Tablet ini tidak lagi tersambung: booth-nya dipasang di perangkat lain atau dilepas dari dashboard. Satu booth hanya aktif di satu perangkat.'
+          : 'Tablet ini belum disambungkan ke dashboard, jadi belum bisa dipakai tamu.'}{' '}
+        Petugas: ketuk ⚙ di pojok kanan bawah → <b>Sambungan</b>.
+      </p>
+    ) : state === 'expired' || state === 'suspended' ? (
+      <p class="banner">
+        Booth ini sedang tidak menerima tamu. Petugas:{' '}
+        {state === 'suspended'
+          ? 'franchise ini sedang dihentikan; hubungi pemilik platform,'
+          : props.ownPackage
+            ? 'paket langganan booth ini belum aktif atau sudah berakhir; aktifkan dari dashboard (menu Booth Saya),'
+            : 'langganan aplikasi sudah berakhir; hubungi pemilik platform,'}{' '}
+        lalu ketuk ⚙ → <b>Sambungan</b> → Sinkronkan sekarang.
+      </p>
+    ) : state === 'offline' ? (
+      <p class="banner">
+        Booth ini sedang tidak menerima tamu: sudah lebih dari {props.offlineHours ?? 0} jam tidak tersambung ke dashboard. Petugas: sambungkan
+        tablet ke internet, lalu ketuk ⚙ → <b>Sambungan</b> → Sinkronkan sekarang.
+      </p>
+    ) : state === 'no-prices' ? (
+      <p class="banner">Belum ada harga yang aktif. Atur harga di dashboard pemilik (menu Pengaturan).</p>
+    ) : null;
+
   return (
-    <div class={classes.filter(Boolean).join(' ')} style={welcome.background === 'color' ? { background: welcome.color } : undefined}>
-      {media && welcome.background === 'image' && <img class="attract-media" src={media} alt="" aria-hidden="true" onError={() => setBroken(media)} />}
-      {media && welcome.background === 'video' && (
-        <video class="attract-media" src={media} autoplay muted loop playsinline aria-hidden="true" ref={playMuted} onError={() => setBroken(media)} />
+    <div class={classes.filter(Boolean).join(' ')} style={welcome.background === 'color' ? { background: welcome.color } : undefined} ref={root}>
+      {media && welcome.background === 'image' && (
+        <img
+          class="attract-media"
+          src={media}
+          alt=""
+          aria-hidden="true"
+          onLoad={(event) => sized(event.currentTarget.naturalWidth, event.currentTarget.naturalHeight)}
+          onError={() => setBroken(media)}
+        />
       )}
-      {veil && media && <div class="attract-veil" style={{ background: veil }} aria-hidden="true" />}
-      {welcome.ribbon &&
+      {media && welcome.background === 'video' && (
+        <video
+          class="attract-media"
+          src={media}
+          autoplay
+          muted
+          loop
+          playsinline
+          aria-hidden="true"
+          ref={playMuted}
+          onLoadedMetadata={(event) => sized(event.currentTarget.videoWidth, event.currentTarget.videoHeight)}
+          onError={() => setBroken(media)}
+        />
+      )}
+      {veil && media && !custom && <div class="attract-veil" style={{ background: veil }} aria-hidden="true" />}
+      {template &&
+        welcome.ribbon &&
         ribbons.map((ribbon) => (
           <svg key={ribbon.id} class={`ribbon ${ribbon.id}`} viewBox={ribbon.viewBox} preserveAspectRatio={ribbon.fit} aria-hidden="true">
             <defs>
@@ -153,43 +255,36 @@ export function AttractView(props: {
             </text>
           </svg>
         ))}
-      <div class="attract-copy">
-        {welcome.label && <span class="pill">{welcome.label}</span>}
-        <h1 class="display">{title}</h1>
-        {settings.brand.subtitle && <p class="lead">{settings.brand.subtitle}</p>}
-        {state === 'unconfigured' ? (
-          <p class="banner err">Aplikasi ini belum disambungkan ke Supabase. Isi alamat dan kuncinya di Vercel, lalu deploy ulang.</p>
-        ) : state === 'unpaired' ? (
-          <p class="banner">
-            Tablet ini belum disambungkan ke dashboard, jadi belum bisa dipakai tamu. Petugas: ketuk ⚙ di pojok kanan
-            bawah → <b>Sambungan</b>.
-          </p>
-        ) : state === 'expired' || state === 'suspended' ? (
-          <p class="banner">
-            Booth ini sedang tidak menerima tamu. Petugas:{' '}
-            {state === 'suspended'
-              ? 'franchise ini sedang dihentikan; hubungi pemilik platform,'
-              : props.ownPackage
-                ? 'paket langganan booth ini belum aktif atau sudah berakhir; aktifkan dari dashboard (menu Booth Saya),'
-                : 'langganan aplikasi sudah berakhir; hubungi pemilik platform,'}{' '}
-            lalu ketuk ⚙ → <b>Sambungan</b> → Sinkronkan sekarang.
-          </p>
-        ) : state === 'ready' ? (
-          <>
-            <button class="btn primary huge glow" onClick={props.onStart}>
-              {welcome.button}
-            </button>
-            <p class="note">
-              {Math.min(...prices) > 0 ? `Mulai ${formatRupiah(Math.min(...prices))} per sesi` : 'Gratis — langsung foto!'}
-              {' · '}pilih frame, foto, edit, cetak
-            </p>
-          </>
+      {custom &&
+        state === 'ready' &&
+        cover &&
+        screen &&
+        (props.preview ? (
+          <StartEditor area={startOf(welcome)} cover={cover} screen={screen} onChange={props.onMoveStart} />
         ) : (
-          <p class="banner">Belum ada harga yang aktif. Atur harga di dashboard pemilik (menu Pengaturan).</p>
-        )}
-      </div>
+          <button class="attract-hot" style={pixels(touchBox(startOf(welcome), cover, screen))} onClick={props.onStart} aria-label={welcome.button} />
+        ))}
+      {custom && notice && <div class="attract-copy">{notice}</div>}
+      {template && (
+        <div class="attract-copy">
+          {welcome.label && <span class="pill">{welcome.label}</span>}
+          <h1 class="display">{title}</h1>
+          {settings.brand.subtitle && <p class="lead">{settings.brand.subtitle}</p>}
+          {notice ?? (
+            <>
+              <button class="btn primary huge glow" onClick={props.onStart}>
+                {welcome.button}
+              </button>
+              <p class="note">
+                {Math.min(...prices) > 0 ? `Mulai ${formatRupiah(Math.min(...prices))} per sesi` : 'Gratis — langsung foto!'}
+                {' · '}pilih frame, foto, edit, cetak
+              </p>
+            </>
+          )}
+        </div>
+      )}
 
-      {welcome.prints && (
+      {template && welcome.prints && (
         <div class="attract-art" aria-hidden="true">
           {showcase.map((frame, i) => (
             <div key={frame.id} class={`strip strip-${i}`}>
@@ -209,4 +304,9 @@ export function AttractView(props: {
       </div>
     </div>
   );
+}
+
+/** A rectangle on the screen as the style that puts an element there. */
+function pixels(box: Box): Record<string, string> {
+  return { left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px`, height: `${box.height}px` };
 }

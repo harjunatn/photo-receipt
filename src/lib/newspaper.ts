@@ -378,9 +378,26 @@ export function drawNewspaper(input: NewsInput): HTMLCanvasElement {
   spaced(ctx, 3);
   ctx.fillText(`NO. ${number}`, M, footTop + 88);
   ctx.textAlign = 'center';
-  ctx.fillText(`${brandText} · ${longDate.toUpperCase()}`, W / 2, footTop + 50);
+  const middle = `${brandText} · ${longDate.toUpperCase()}`;
+  ctx.fillText(middle, W / 2, footTop + 50);
   ctx.textAlign = 'right';
-  if (input.footer.trim()) ctx.fillText(input.footer.trim().toUpperCase(), W - M, footTop + 50);
+  const credit = input.footer.trim().toUpperCase();
+  if (credit) {
+    // A short line (an account name) sits beside the middle one; a longer one ("in collaboration with …") would run
+    // into it, so it goes on the line below, and is set smaller if even that is too narrow.
+    const beside = W / 2 + ctx.measureText(middle).width / 2 + 28 <= W - M - ctx.measureText(credit).width;
+    if (beside) {
+      ctx.fillText(credit, W - M, footTop + 50);
+    } else {
+      const room = inner - ctx.measureText(`NO. ${number}`).width - 40;
+      const width = ctx.measureText(credit).width;
+      if (width > room) {
+        ctx.font = `600 ${Math.max(9, Math.floor((14 * room) / width))}px ${SANS}`;
+        spaced(ctx, 1);
+      }
+      ctx.fillText(credit, W - M, footTop + 88);
+    }
+  }
   spaced(ctx, 0);
   rule(ctx, M, H - 34, inner, 5);
 

@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'preact/hooks';
-import { DEFAULT_SETTINGS, type WelcomeAlign, type WelcomeBackground, type WelcomePlace, type WelcomeSettings } from './settings';
+import { DEFAULT_SETTINGS, type WelcomeAlign, type WelcomeBackground, type WelcomeLayout, type WelcomePlace, type WelcomeSettings } from './settings';
 
 const BACKGROUNDS: WelcomeBackground[] = ['theme', 'color', 'image', 'video'];
 const ALIGNS: WelcomeAlign[] = ['left', 'center', 'right'];
 const PLACES: WelcomePlace[] = ['top', 'middle', 'bottom'];
+const LAYOUTS: WelcomeLayout[] = ['template', 'custom'];
 
 /** The most a veil may cover: beyond it the picture would hardly show. */
 export const MAX_VEIL = 80;
@@ -68,6 +69,92 @@ export function shownBackground(background: WelcomeBackground, media: string): W
   return (background === 'image' || background === 'video') && !(media && fitsBackground(media, background)) ? 'theme' : background;
 }
 
+/** The unseen start button of a design of the franchise's own, in percent of its picture or video. */
+export interface StartArea {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** A rectangle on the screen, in pixels. */
+export interface Box {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+/** The smallest a start area may be, in percent of the picture: a finger must still find it. */
+export const MIN_START = 4;
+
+const between = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
+const tenth = (value: number) => Math.round(value * 10) / 10;
+
+export function startOf(welcome: Pick<WelcomeSettings, 'startX' | 'startY' | 'startW' | 'startH'>): StartArea {
+  return { x: welcome.startX, y: welcome.startY, w: welcome.startW, h: welcome.startH };
+}
+
+/**
+ * A start area that lies inside its picture: no smaller than a finger needs, no bigger than the picture, and not
+ * hanging over its edge. Anything that is not a number is taken from `fallback`.
+ */
+export function fitStart(area: { x?: unknown; y?: unknown; w?: unknown; h?: unknown }, fallback: StartArea = startOf(DEFAULT_SETTINGS.welcome)): StartArea {
+  const number = (value: unknown, otherwise: number) => (typeof value === 'number' && Number.isFinite(value) ? value : otherwise);
+  const w = tenth(between(number(area.w, fallback.w), MIN_START, 100));
+  const h = tenth(between(number(area.h, fallback.h), MIN_START, 100));
+  return { x: tenth(between(number(area.x, fallback.x), 0, 100 - w)), y: tenth(between(number(area.y, fallback.y), 0, 100 - h)), w, h };
+}
+
+/**
+ * Where a picture lies on a screen it is drawn to cover: centred, as big as it must be to leave no gap, so it hangs
+ * over the edges where its shape is not the screen's.
+ */
+export function coverBox(screen: { width: number; height: number }, media: { width: number; height: number }): Box {
+  const scale = Math.max(screen.width / media.width, screen.height / media.height);
+  const width = media.width * scale;
+  const height = media.height * scale;
+  return { left: (screen.width - width) / 2, top: (screen.height - height) / 2, width, height };
+}
+
+/** The start area on the screen, where the picture lies at `cover`. It may hang over the screen's edge with the picture. */
+export function startBox(area: StartArea, cover: Box): Box {
+  return {
+    left: cover.left + (area.x / 100) * cover.width,
+    top: cover.top + (area.y / 100) * cover.height,
+    width: (area.w / 100) * cover.width,
+    height: (area.h / 100) * cover.height,
+  };
+}
+
+/** The reverse: a rectangle on the screen as a start area of the picture lying at `cover`. */
+export function startFromBox(box: Box, cover: Box): StartArea {
+  return fitStart({
+    x: ((box.left - cover.left) / cover.width) * 100,
+    y: ((box.top - cover.top) / cover.height) * 100,
+    w: (box.width / cover.width) * 100,
+    h: (box.height / cover.height) * 100,
+  });
+}
+
+/** The least of a start area that must be on the screen, in pixels, for a guest to find it. */
+const MIN_TOUCH = 32;
+
+/**
+ * What a guest can touch to start: the part of the start area that is on the screen. On a screen whose shape cuts the
+ * button off the picture (hardly anything of it is left), the whole screen starts instead, so no booth is ever
+ * without a way in.
+ */
+export function touchBox(area: StartArea, cover: Box, screen: { width: number; height: number }): Box {
+  const box = startBox(area, cover);
+  const left = Math.max(0, box.left);
+  const top = Math.max(0, box.top);
+  const width = Math.min(screen.width, box.left + box.width) - left;
+  const height = Math.min(screen.height, box.top + box.height) - top;
+  if (width < MIN_TOUCH || height < MIN_TOUCH) return { left: 0, top: 0, width: screen.width, height: screen.height };
+  return { left, top, width, height };
+}
+
 /**
  * The welcome screen as saved by the franchise, with every gap and every value it cannot use replaced by the
  * default. A picture or video background without its file (or with a file of the other kind) falls back to the
@@ -79,6 +166,9 @@ export function completeWelcome(saved: unknown, preview = false): WelcomeSetting
   const media = mediaAddress(source.media, preview);
   const background = shownBackground(oneOf(source.background, BACKGROUNDS, fallback.background), media);
   const veil = Number(source.veil);
+  const start = fitStart({ x: source.startX, y: source.startY, w: source.startW, h: source.startH });
+  // A design of one's own is its picture or video: without the file there is nothing to put the button on.
+  const custom = oneOf(source.layout, LAYOUTS, fallback.layout) === 'custom' && (background === 'image' || background === 'video');
   return {
     background,
     color: typeof source.color === 'string' && /^#[0-9a-f]{6}$/i.test(source.color.trim()) ? source.color.trim().toLowerCase() : fallback.color,
@@ -91,6 +181,11 @@ export function completeWelcome(saved: unknown, preview = false): WelcomeSetting
     button: words(source.button, fallback.button, 24) || fallback.button,
     ribbon: typeof source.ribbon === 'boolean' ? source.ribbon : fallback.ribbon,
     prints: typeof source.prints === 'boolean' ? source.prints : fallback.prints,
+    layout: custom ? 'custom' : 'template',
+    startX: start.x,
+    startY: start.y,
+    startW: start.w,
+    startH: start.h,
   };
 }
 
@@ -106,6 +201,8 @@ export const PREVIEW_ADDRESS = '?pratinjau=sambutan';
 export const PREVIEW_MESSAGE = 'welcome-preview';
 /** Sent by the preview once it can take its first message. */
 export const PREVIEW_READY = 'welcome-preview-ready';
+/** Sent by the preview when the start area was dragged or resized in it: { type, x, y, w, h }. */
+export const PREVIEW_START = 'welcome-preview-start';
 
 /** What the dashboard sends: the franchise's settings being edited, and the name the screen falls back to. */
 export interface WelcomePreviewMessage {
@@ -113,6 +210,8 @@ export interface WelcomePreviewMessage {
   outlet: unknown;
   franchise: string;
   platform?: unknown;
+  /** The start area of a design of the franchise's own may be dragged in the preview. */
+  editStart?: boolean;
 }
 
 // The tablet keeps the one file its welcome screen needs, so the screen looks the same without internet. Not named

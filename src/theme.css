@@ -665,3 +665,82 @@ html.booth .admin input[type='range'] {
     padding: 8px 8px 12px;
   }
 }
+
+/* ---------- Welcome, as a design of the franchise's own ---------- */
+
+/* The start button lying over the one drawn in the franchise's picture or video. Never seen on a tablet. */
+html.booth .attract-hot {
+  position: absolute;
+  z-index: 1;
+  padding: 0;
+  border: 0;
+  border-radius: 14px;
+  background: transparent;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html.booth .attract-hot:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+
+/* In the dashboard's preview it is outlined, and dragged by hand. Sized for a screen shown at about half its size. */
+html.booth .attract-hot.editing {
+  border: 4px dashed #fff;
+  background: rgb(255 255 255 / 0.14);
+  box-shadow: 0 0 0 3px rgb(20 22 28 / 0.75);
+  cursor: default;
+  touch-action: none;
+  user-select: none;
+}
+
+html.booth .attract-hot.editing.movable {
+  cursor: move;
+}
+
+/* Its name rides above it (below it at the top of the screen), so the button drawn underneath stays in view. */
+html.booth .attract-hot.editing span {
+  position: absolute;
+  bottom: calc(100% + 12px);
+  left: -4px;
+  padding: 6px 16px;
+  border-radius: 999px;
+  background: rgb(20 22 28 / 0.82);
+  color: #fff;
+  font-size: 24px;
+  font-weight: 700;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+html.booth .attract-hot.editing.high span {
+  top: calc(100% + 12px);
+  bottom: auto;
+}
+
+html.booth .attract-hot .grip {
+  position: absolute;
+  right: -22px;
+  bottom: -22px;
+  width: 44px;
+  height: 44px;
+  border: 4px solid #14161c;
+  border-radius: 50%;
+  background: #fff;
+  cursor: nwse-resize;
+  touch-action: none;
+}
+
+/* A booth that is closed says why, also over a design of the franchise's own: low on the screen, in the middle. */
+html.booth .attract.custom .attract-copy {
+  position: absolute;
+  bottom: 14%;
+  left: 50%;
+  z-index: 1;
+  align-items: center;
+  width: min(88%, 720px);
+  padding: 0;
+  text-align: center;
+  transform: translateX(-50%);
+}

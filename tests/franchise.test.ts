@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { addMonths, extendFrom } from '../src/dashboard/stats';
-import { applyRemote, completePlatform, DEFAULT_PLATFORM, jakartaDay, subscriptionState } from '../src/lib/cloud/shared';
+import { applyRemote, completePlatform, DEFAULT_PLATFORM, jakartaDay, offlineTooLong, subscriptionState } from '../src/lib/cloud/shared';
 import { customFrameId, validLayout } from '../src/lib/receipt/custom';
 import { detectFrame, hasSideBySide } from '../src/lib/receipt/detect';
 import { activeFrames, customFramesStore, frameById, FRAMES, type FrameDef } from '../src/lib/receipt/frames';
@@ -172,8 +172,13 @@ describe('platform settings', () => {
       watermark: '',
       receiptLine: '@jepretin.id',
       graceDays: 0,
+      offlineHours: 0,
       wallet: DEFAULT_PLATFORM.wallet,
     });
+    // The offline limit: whole hours up to 30 days, and none unless the owner sets one.
+    expect(DEFAULT_PLATFORM.offlineHours).toBe(0);
+    expect(completePlatform({ offlineHours: 24 }).offlineHours).toBe(24);
+    for (const unusable of [-1, 1.5, '24', 721, null]) expect(completePlatform({ offlineHours: unusable }).offlineHours).toBe(0);
     // Titip saldo: DOKU's fee, the platform's fee and the days between payouts, each a whole number or its default.
     expect(DEFAULT_PLATFORM.wallet).toEqual({ dokuFee: 500, platformFee: 200, payoutDays: 7 });
     expect(completePlatform({ wallet: { dokuFee: 700, platformFee: 0, payoutDays: 14 } }).wallet).toEqual({ dokuFee: 700, platformFee: 0, payoutDays: 14 });
@@ -184,7 +189,8 @@ describe('platform settings', () => {
 
   it('reach the tablet with the outlet settings, and stay as they were when not sent', () => {
     const next = applyRemote(DEFAULT_SETTINGS, {}, null, { name: 'Jepretin', watermark: 'oleh Jepretin', receiptLine: '@jepretin.id' });
-    expect(next.platform).toEqual({ name: 'Jepretin', watermark: 'oleh Jepretin', receiptLine: '@jepretin.id', ai: false });
+    expect(next.platform).toEqual({ name: 'Jepretin', watermark: 'oleh Jepretin', receiptLine: '@jepretin.id', ai: false, offlineHours: 0 });
+    expect(applyRemote(next, {}, null, { name: 'Jepretin', offlineHours: 48 }).platform.offlineHours).toBe(48);
     expect(applyRemote(next, {}, null).platform).toEqual(next.platform);
     // The server tells the tablet whether its own franchise has the AI edit; only then does it send the photos without their frame.
     expect(applyRemote(next, {}, null, { name: 'Jepretin', ai: { enabled: true } }).platform.ai).toBe(true);
@@ -233,5 +239,25 @@ describe('handing a new admin their account', () => {
       ['Halaman keuangan: https://booth.contoh.id/#finance', 'Email: rina@contoh.id', 'Password sementara: abcd-efgh-234', '', 'Saat pertama masuk, kamu diminta membuat password sendiri.'].join('\n'),
     );
     expect(text).not.toContain('#dashboard');
+  });
+});
+
+describe('a tablet out of reach of the dashboard', () => {
+  const HOUR = 3_600_000;
+  const now = Date.parse('2026-12-20T10:00:00+07:00');
+
+  it('keeps taking guests while no limit is set, however long it has been', () => {
+    expect(offlineTooLong(now - 400 * HOUR, 0, now)).toBe(false);
+  });
+
+  it('stops once the limit has passed, and not a moment before', () => {
+    expect(offlineTooLong(now - 24 * HOUR, 24, now)).toBe(false);
+    expect(offlineTooLong(now - 24 * HOUR - 1, 24, now)).toBe(true);
+    expect(offlineTooLong(now - 1000, 24, now)).toBe(false);
+  });
+
+  it('is not held to the limit before the server has answered it once, or when its clock was set back', () => {
+    expect(offlineTooLong(null, 24, now)).toBe(false);
+    expect(offlineTooLong(now + 5 * HOUR, 24, now)).toBe(false);
   });
 });

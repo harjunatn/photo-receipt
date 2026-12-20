@@ -40,6 +40,12 @@ export interface PlatformConfig {
   receiptLine: string;
   /** Days a booth keeps running after its franchise's subscription ran out. */
   graceDays: number;
+  /**
+   * Hours a tablet may go without reaching the dashboard before it stops taking guests; 0 = no limit. A booth is
+   * active on one device only (pairing a second one cuts off the first), and this is what stops the first from
+   * carrying on with its internet switched off.
+   */
+  offlineHours: number;
   /** Titip saldo: franchises whose QRIS is paid into the platform's own DOKU account. */
   wallet: {
     /** What DOKU takes from every payment, in rupiah. */
@@ -66,8 +72,20 @@ export const DEFAULT_PLATFORM: PlatformConfig = {
   watermark: DEFAULT_SETTINGS.platform.watermark,
   receiptLine: DEFAULT_SETTINGS.platform.receiptLine,
   graceDays: 7,
+  offlineHours: 0,
   wallet: { ...DEFAULT_WALLET },
 };
+
+/** The longest offline limit that can be set: 30 days. */
+export const MAX_OFFLINE_HOURS = 720;
+
+/**
+ * Whether a paired tablet has been out of reach of the dashboard for longer than the platform allows. `lastHeard` is
+ * when the server last answered it; a tablet that has no such moment yet is not held to the limit.
+ */
+export function offlineTooLong(lastHeard: number | null, hours: number, now: number): boolean {
+  return hours > 0 && lastHeard !== null && now - lastHeard > hours * 3_600_000;
+}
 
 /** Fills the gaps of saved platform settings, e.g. before the owner has saved any. */
 export function completePlatform(saved: unknown): PlatformConfig {
@@ -81,6 +99,7 @@ export function completePlatform(saved: unknown): PlatformConfig {
     watermark: line(source.watermark, DEFAULT_PLATFORM.watermark, 60),
     receiptLine: line(source.receiptLine, DEFAULT_PLATFORM.receiptLine, 40),
     graceDays: Number.isInteger(days) && days >= 0 && days <= 60 ? days : DEFAULT_PLATFORM.graceDays,
+    offlineHours: whole(source.offlineHours, DEFAULT_PLATFORM.offlineHours, MAX_OFFLINE_HOURS),
     wallet: {
       dokuFee: whole(wallet.dokuFee, DEFAULT_WALLET.dokuFee, 100_000),
       platformFee: whole(wallet.platformFee, DEFAULT_WALLET.platformFee, 100_000),
@@ -219,7 +238,7 @@ export function applyRemote(settings: Settings, outlet: unknown, frames: unknown
     const complete = completePlatform(platform);
     // Whether this tablet's franchise has the AI edit comes along with the platform settings; off unless it says so.
     const ai = isObject(platform.ai) && platform.ai.enabled === true;
-    next.platform = { name: complete.name, watermark: complete.watermark, receiptLine: complete.receiptLine, ai };
+    next.platform = { name: complete.name, watermark: complete.watermark, receiptLine: complete.receiptLine, ai, offlineHours: complete.offlineHours };
   }
   if (isObject(outlet)) {
     if (isObject(outlet.brand)) next.brand = mergeSettings(next.brand, outlet.brand);

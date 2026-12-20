@@ -52,6 +52,11 @@ export const syncState = createStore<SyncState>({ lastOk: null, error: '', revok
 const openQrStore = createPersistedStore<Record<string, number>>('booth.qris-open.v1', {});
 /** The franchise's subscription as last heard from the server; the booth stops taking guests once it has run out. */
 export const subscriptionStore = createPersistedStore<Subscription | null>('booth.subscription.v1', null);
+/**
+ * When the server last answered this tablet's pairing, kept across restarts: a tablet that stays out of reach for
+ * longer than the platform allows stops taking guests (see offlineTooLong).
+ */
+export const lastHeardStore = createPersistedStore<number | null>('booth.last-heard.v1', null);
 /** Tells the frame store which version of the franchise's own frames the server has; it fetches them when this changes. */
 export const framesVersionStore = createStore<string>('');
 /** The tablet settings the server is known to hold for this device, and when they got there. */
@@ -92,15 +97,17 @@ export interface PairResult {
   error: string;
   /** The device already had settings from an earlier tablet, and this tablet now uses them. */
   restored: boolean;
+  /** The booth was still paired somewhere else; that pairing is cut off now. */
+  replaced: boolean;
 }
 
 /** Pairs this tablet with a device created in the dashboard. */
 export async function pairDevice(code: string, pin: string): Promise<PairResult> {
-  if (!cloudConfigured) return { error: 'Aplikasi ini belum disambungkan ke Supabase.', restored: false };
+  if (!cloudConfigured) return { error: 'Aplikasi ini belum disambungkan ke Supabase.', restored: false, replaced: false };
   try {
-    const result = await rpc<Partial<Pairing> & { error?: string; settings?: unknown }>('device_pair', { p_code: code, p_pin: pin });
+    const result = await rpc<Partial<Pairing> & { error?: string; settings?: unknown; replaced?: boolean }>('device_pair', { p_code: code, p_pin: pin });
     if (result.error || !result.token || !result.id) {
-      return { error: PAIR_ERRORS[result.error ?? ''] ?? 'Gagal memasangkan perangkat.', restored: false };
+      return { error: PAIR_ERRORS[result.error ?? ''] ?? 'Gagal memasangkan perangkat.', restored: false, replaced: false };
     }
     pairingStore.set({ token: result.token, id: result.id, name: result.name ?? '', code: result.code ?? code });
     localStorage.removeItem(VERSION_KEY);
@@ -118,10 +125,11 @@ export async function pairDevice(code: string, pin: string): Promise<PairResult>
     // A device without saved settings gets this tablet's on the next sync.
     settingsBackupStore.set(restored ? { json: deviceSettingsJson(), at: Date.now() } : null);
     syncState.set({ lastOk: Date.now(), error: '', revoked: false });
+    lastHeardStore.set(Date.now());
     void syncNow();
-    return { error: '', restored };
+    return { error: '', restored, replaced: result.replaced === true };
   } catch {
-    return { error: 'Tidak bisa menghubungi server. Periksa internet tablet ini.', restored: false };
+    return { error: 'Tidak bisa menghubungi server. Periksa internet tablet ini.', restored: false, replaced: false };
   }
 }
 
@@ -130,6 +138,7 @@ export function unpairDevice(): void {
   pairingStore.set(null);
   settingsBackupStore.set(null);
   subscriptionStore.set(null);
+  lastHeardStore.set(null);
   localStorage.removeItem(VERSION_KEY);
   // Settings that came from the dashboard and still wait for the booth to be free belong to the franchise just left.
   pending = null;
@@ -317,6 +326,7 @@ export async function syncNow(): Promise<boolean> {
     };
     applyPending();
     syncState.set({ lastOk: Date.now(), error: '', revoked: false });
+    lastHeardStore.set(Date.now());
     await backUpSettings(pairing.token);
     await sweepQris(pairing.token);
     // Loaded on demand: the upload queue is only needed once a session has files to send.
@@ -363,6 +373,9 @@ export function startCloudSync(): void {
   if (!pairingStore.get()) {
     clearOnIdle = true;
     applyPending();
+  } else if (lastHeardStore.get() === null) {
+    // A tablet paired under an earlier version of the app has no such moment yet: its offline limit counts from now.
+    lastHeardStore.set(Date.now());
   }
   void refreshPublicPlatform();
   // Once per start, also QRs left open by an earlier run of the booth.
@@ -370,6 +383,13 @@ export function startCloudSync(): void {
   void syncNow();
   setInterval(() => void syncNow(), SYNC_EVERY_MS);
   window.addEventListener('online', () => void syncNow());
+  // A tablet or laptop that slept, or a tab left in the background, asks the moment it is looked at again: if its
+  // booth was paired on another device meanwhile, it stops here at once instead of up to a minute later.
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') void syncNow();
+    });
+  }
   // Staff changing the printer, camera or PIN reaches the dashboard within seconds, not at the next minute.
   let soon: ReturnType<typeof setTimeout> | undefined;
   settingsStore.subscribe(() => {

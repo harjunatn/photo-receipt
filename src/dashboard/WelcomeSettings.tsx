@@ -1,8 +1,22 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { Check, Segmented, Slider, TextField } from '../admin/fields';
 import type { OutletConfig } from '../lib/cloud/shared';
-import { DEFAULT_SETTINGS, type WelcomeAlign, type WelcomeBackground, type WelcomePlace, type WelcomeSettings } from '../lib/settings';
-import { fitsBackground, MAX_VEIL, PREVIEW_ADDRESS, PREVIEW_MESSAGE, PREVIEW_READY, WELCOME_FILES, type WelcomePreviewMessage } from '../lib/welcome';
+import { DEFAULT_SETTINGS, type WelcomeAlign, type WelcomeBackground, type WelcomeLayout, type WelcomePlace, type WelcomeSettings } from '../lib/settings';
+import {
+  fitsBackground,
+  fitStart,
+  MAX_VEIL,
+  mediaKind,
+  MIN_START,
+  PREVIEW_ADDRESS,
+  PREVIEW_MESSAGE,
+  PREVIEW_READY,
+  PREVIEW_START,
+  startOf,
+  WELCOME_FILES,
+  type StartArea,
+  type WelcomePreviewMessage,
+} from '../lib/welcome';
 import { toast } from '../ui/components';
 import type { OwnerApi } from './api';
 import { decodePicture, redrawPicture } from './pictures';
@@ -13,6 +27,11 @@ const BACKGROUNDS: { value: WelcomeBackground; label: string }[] = [
   { value: 'color', label: 'Warna' },
   { value: 'image', label: 'Gambar / GIF' },
   { value: 'video', label: 'Video' },
+];
+
+const LAYOUTS: { value: WelcomeLayout; label: string }[] = [
+  { value: 'template', label: 'Template' },
+  { value: 'custom', label: 'Desain sendiri' },
 ];
 
 const ACROSS: { value: WelcomeAlign; label: string }[] = [
@@ -92,6 +111,25 @@ export function WelcomeSettingsPanel({
   // theme until one is uploaded), but it is kept to go back to. Only "Kembalikan ke tampilan bawaan" lets go of it.
   const pickBackground = (next: WelcomeBackground) => set((w) => void (w.background = next));
 
+  // A design of the franchise's own (made outside, button and all) fills the screen; the booth only lays an unseen
+  // start button over the one drawn there. It is a picture or a video: the theme and a plain colour have no button.
+  const custom = welcome.layout === 'custom';
+  const pickLayout = (next: WelcomeLayout) =>
+    set((w) => {
+      w.layout = next;
+      if (next === 'custom' && w.background !== 'image' && w.background !== 'video') w.background = w.media && mediaKind(w.media) === 'video' ? 'video' : 'image';
+    });
+  const moveStart = (change: Partial<StartArea>) =>
+    set((w) => {
+      const area = fitStart({ ...startOf(w), ...change }, startOf(w));
+      w.startX = area.x;
+      w.startY = area.y;
+      w.startW = area.w;
+      w.startH = area.h;
+    });
+  // Dragged in the preview only where it shows: with the file on the screen, and by someone who may change it.
+  const editStart = custom && backgroundFile !== '' && !api.readOnly;
+
   const upload = async (kind: 'image' | 'video', chosen: File) => {
     const rule = WELCOME_FILES[kind];
     if (!(rule.types as readonly string[]).includes(chosen.type)) return toast(`File ini tidak bisa dipakai. Pakai ${rule.label}.`);
@@ -122,12 +160,28 @@ export function WelcomeSettingsPanel({
       </p>
       <div class="welcome-editor">
         <div class="welcome-look">
-          <LivePreview draft={draft} franchise={api.franchise.name} platform={platform.data} upright={upright} />
+          <LivePreview draft={draft} franchise={api.franchise.name} platform={platform.data} upright={upright} editStart={editStart} onMoveStart={moveStart} />
           <PreviewPicker upright={upright} onChange={setUpright} />
         </div>
 
         <div class="welcome-controls">
-          <Segmented label="Latar" value={welcome.background} options={BACKGROUNDS} onChange={pickBackground} />
+          <Segmented
+            label="Tampilan"
+            value={welcome.layout}
+            options={LAYOUTS}
+            hint={
+              custom
+                ? 'Gambar atau videomu sendiri memenuhi layar, lengkap dengan tombol yang kamu gambar di dalamnya. Aplikasi tidak menambahkan nama outlet, harga, atau tombol di atasnya.'
+                : 'Aplikasi menggambar nama outlet, harga, dan tombol mulai di atas latar pilihanmu.'
+            }
+            onChange={pickLayout}
+          />
+          <Segmented
+            label={custom ? 'Desainmu berupa' : 'Latar'}
+            value={welcome.background}
+            options={custom ? BACKGROUNDS.filter((entry) => entry.value === 'image' || entry.value === 'video') : BACKGROUNDS}
+            onChange={pickBackground}
+          />
           {welcome.background === 'color' && (
             <label class="field">
               <span>Warna latar</span>
@@ -161,11 +215,33 @@ export function WelcomeSettingsPanel({
                   ? 'Diputar berulang tanpa suara. Video pendek (10–20 detik) lebih cepat sampai di tablet.'
                   : 'Foto besar dikecilkan dulu supaya cepat sampai di tablet; GIF dikirim apa adanya.'}{' '}
                 Tablet menyimpan salinannya, jadi tetap tampil saat internet putus.
+                {custom && ' Buat desain seukuran layar tablet (misalnya 1280 × 800 untuk tablet mendatar): di layar yang bentuknya lain, tepinya terpotong.'}
               </small>
-              {!backgroundFile && <p class="banner">Belum ada file. Sampai ada, tablet memakai latar tema bawaan.</p>}
+              {!backgroundFile && (
+                <p class="banner">
+                  {custom ? 'Belum ada file. Sampai ada, tablet memakai template dengan latar tema bawaan.' : 'Belum ada file. Sampai ada, tablet memakai latar tema bawaan.'}
+                </p>
+              )}
             </div>
           )}
-          {withFile && (
+          {custom && (
+            <div class="field">
+              <span>Tombol mulai</span>
+              <small class="hint">
+                Tombolnya tidak digambar aplikasi: tamu mengetuk tombol pada desainmu. Geser kotak bertuliskan “Tombol mulai” di pratinjau ke atas
+                tombol itu, dan tarik bulatan di sudut kanan bawahnya untuk mengubah ukurannya. Kotak itu hanya terlihat di sini, tidak di tablet,
+                dan ikut menempel pada desainmu di tablet mendatar maupun tegak.
+              </small>
+              {!backgroundFile && <small class="hint">Unggah desainmu dulu; kotaknya muncul di pratinjau setelah itu.</small>}
+              <div class="start-sliders">
+                <Slider label="Dari kiri" value={welcome.startX} min={0} max={100 - welcome.startW} step={0.5} format={(v) => `${v}%`} onChange={(v) => moveStart({ x: v })} />
+                <Slider label="Dari atas" value={welcome.startY} min={0} max={100 - welcome.startH} step={0.5} format={(v) => `${v}%`} onChange={(v) => moveStart({ y: v })} />
+                <Slider label="Lebar" value={welcome.startW} min={MIN_START} max={100} step={0.5} format={(v) => `${v}%`} onChange={(v) => moveStart({ w: v })} />
+                <Slider label="Tinggi" value={welcome.startH} min={MIN_START} max={100} step={0.5} format={(v) => `${v}%`} onChange={(v) => moveStart({ h: v })} />
+              </div>
+            </div>
+          )}
+          {!custom && withFile && (
             <Slider
               label="Redupkan latar"
               value={welcome.veil}
@@ -177,72 +253,76 @@ export function WelcomeSettingsPanel({
               onChange={(v) => set((w) => void (w.veil = v))}
             />
           )}
-          <Segmented
-            label="Warna tulisan"
-            value={welcome.ink}
-            options={[
-              { value: 'dark', label: 'Gelap' },
-              { value: 'light', label: 'Terang' },
-            ]}
-            hint={welcome.ink === 'light' ? 'Untuk latar gelap. Dengan tema bawaan, latarnya ikut menjadi gelap.' : 'Untuk latar terang.'}
-            onChange={(v) => set((w) => void (w.ink = v))}
-          />
-          <div class="field">
-            <span>Posisi tulisan: {spotName(welcome.align, welcome.place).toLowerCase()}</span>
-            <div class="spot-grid" role="radiogroup" aria-label="Posisi tulisan">
-              {DOWN.map((down) =>
-                ACROSS.map((across) => {
-                  const on = welcome.align === across.value && welcome.place === down.value;
-                  return (
-                    <button
-                      key={`${across.value}-${down.value}`}
-                      type="button"
-                      role="radio"
-                      aria-checked={on}
-                      aria-label={spotName(across.value, down.value)}
-                      class={on ? 'on' : ''}
-                      onClick={() =>
-                        set((w) => {
-                          w.align = across.value;
-                          w.place = down.value;
-                        })
-                      }
-                    />
-                  );
-                }),
-              )}
-            </div>
-            <small class="hint">
-              {welcome.prints
-                ? 'Dengan contoh cetakan, tulisan dan cetakan berbagi layar: kanan memindahkan cetakan ke kiri. Di tablet tegak tulisannya di tengah, di atas cetakan.'
-                : 'Tanpa contoh cetakan, tulisan bisa diletakkan di mana saja di layar.'}
-            </small>
-          </div>
-          <Check
-            label="Contoh cetakan"
-            hint="Tiga contoh struk dari frame pertama tablet, melayang di samping tulisan."
-            checked={welcome.prints}
-            onChange={(v) => set((w) => void (w.prints = v))}
-          />
-          <Check
-            label="Pita biru"
-            hint="Pita berliku yang membawa kalimat di bawah nama outlet."
-            checked={welcome.ribbon}
-            onChange={(v) => set((w) => void (w.ribbon = v))}
-          />
-          <TextField
-            label="Label kecil di atas nama"
-            hint="Kosongkan kalau tidak ingin ada."
-            value={welcome.label}
-            placeholder={DEFAULT_SETTINGS.welcome.label}
-            onChange={(v) => set((w) => void (w.label = v))}
-          />
-          <TextField
-            label="Tulisan tombol mulai"
-            value={welcome.button}
-            placeholder={DEFAULT_SETTINGS.welcome.button}
-            onChange={(v) => set((w) => void (w.button = v))}
-          />
+          {!custom && (
+            <>
+              <Segmented
+                label="Warna tulisan"
+                value={welcome.ink}
+                options={[
+                  { value: 'dark', label: 'Gelap' },
+                  { value: 'light', label: 'Terang' },
+                ]}
+                hint={welcome.ink === 'light' ? 'Untuk latar gelap. Dengan tema bawaan, latarnya ikut menjadi gelap.' : 'Untuk latar terang.'}
+                onChange={(v) => set((w) => void (w.ink = v))}
+              />
+              <div class="field">
+                <span>Posisi tulisan: {spotName(welcome.align, welcome.place).toLowerCase()}</span>
+                <div class="spot-grid" role="radiogroup" aria-label="Posisi tulisan">
+                  {DOWN.map((down) =>
+                    ACROSS.map((across) => {
+                      const on = welcome.align === across.value && welcome.place === down.value;
+                      return (
+                        <button
+                          key={`${across.value}-${down.value}`}
+                          type="button"
+                          role="radio"
+                          aria-checked={on}
+                          aria-label={spotName(across.value, down.value)}
+                          class={on ? 'on' : ''}
+                          onClick={() =>
+                            set((w) => {
+                              w.align = across.value;
+                              w.place = down.value;
+                            })
+                          }
+                        />
+                      );
+                    }),
+                  )}
+                </div>
+                <small class="hint">
+                  {welcome.prints
+                    ? 'Dengan contoh cetakan, tulisan dan cetakan berbagi layar: kanan memindahkan cetakan ke kiri. Di tablet tegak tulisannya di tengah, di atas cetakan.'
+                    : 'Tanpa contoh cetakan, tulisan bisa diletakkan di mana saja di layar.'}
+                </small>
+              </div>
+              <Check
+                label="Contoh cetakan"
+                hint="Tiga contoh struk dari frame pertama tablet, melayang di samping tulisan."
+                checked={welcome.prints}
+                onChange={(v) => set((w) => void (w.prints = v))}
+              />
+              <Check
+                label="Pita biru"
+                hint="Pita berliku yang membawa kalimat di bawah nama outlet."
+                checked={welcome.ribbon}
+                onChange={(v) => set((w) => void (w.ribbon = v))}
+              />
+              <TextField
+                label="Label kecil di atas nama"
+                hint="Kosongkan kalau tidak ingin ada."
+                value={welcome.label}
+                placeholder={DEFAULT_SETTINGS.welcome.label}
+                onChange={(v) => set((w) => void (w.label = v))}
+              />
+              <TextField
+                label="Tulisan tombol mulai"
+                value={welcome.button}
+                placeholder={DEFAULT_SETTINGS.welcome.button}
+                onChange={(v) => set((w) => void (w.button = v))}
+              />
+            </>
+          )}
           <div class="row">
             <button
               type="button"
@@ -308,31 +388,52 @@ function PreviewPicker({ upright, onChange }: { upright: boolean; onChange: (upr
  * The welcome screen exactly as a tablet draws it: the booth itself runs in a frame on this same address, drawn at a
  * tablet's size and scaled down to the page, and is told what to show whenever something changes here.
  */
-function LivePreview({ draft, franchise, platform, upright }: { draft: OutletConfig; franchise: string; platform: unknown; upright: boolean }) {
+function LivePreview({
+  draft,
+  franchise,
+  platform,
+  upright,
+  editStart,
+  onMoveStart,
+}: {
+  draft: OutletConfig;
+  franchise: string;
+  platform: unknown;
+  upright: boolean;
+  /** The start area of a design of the franchise's own is dragged in the preview. */
+  editStart: boolean;
+  onMoveStart: (area: StartArea) => void;
+}) {
   const frame = useRef<HTMLIFrameElement>(null);
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
-  const latest = useRef({ draft, franchise, platform });
-  latest.current = { draft, franchise, platform };
+  const latest = useRef({ draft, franchise, platform, editStart, onMoveStart });
+  latest.current = { draft, franchise, platform, editStart, onMoveStart };
   const screen = upright ? SCREEN.upright : SCREEN.wide;
   const scale = width > 0 ? Math.min(width / screen.width, MAX_PREVIEW_HEIGHT / screen.height) : 0;
 
   const send = () => {
-    const { draft: outlet, franchise: name, platform: shared } = latest.current;
-    const message: WelcomePreviewMessage = { type: PREVIEW_MESSAGE, outlet, franchise: name, platform: shared ?? undefined };
+    const { draft: outlet, franchise: name, platform: shared, editStart: edit } = latest.current;
+    const message: WelcomePreviewMessage = { type: PREVIEW_MESSAGE, outlet, franchise: name, platform: shared ?? undefined, editStart: edit };
     frame.current?.contentWindow?.postMessage(message, location.origin);
   };
 
   // The frame says when it can listen; until then nothing it is sent would arrive.
   useEffect(() => {
     const ready = (event: MessageEvent) => {
-      if (event.origin === location.origin && event.source === frame.current?.contentWindow && event.data?.type === PREVIEW_READY) send();
+      if (event.origin !== location.origin || event.source !== frame.current?.contentWindow) return;
+      if (event.data?.type === PREVIEW_READY) send();
+      // The start area was dragged or resized in the preview. Numbers only, and fitted to the picture again here.
+      else if (event.data?.type === PREVIEW_START && latest.current.editStart) {
+        const { x, y, w, h } = event.data as Record<string, unknown>;
+        if ([x, y, w, h].every((value) => typeof value === 'number' && Number.isFinite(value))) latest.current.onMoveStart(fitStart({ x, y, w, h }));
+      }
     };
     window.addEventListener('message', ready);
     return () => window.removeEventListener('message', ready);
   }, []);
 
-  useEffect(send, [draft, franchise, platform]);
+  useEffect(send, [draft, franchise, platform, editStart]);
 
   useLayoutEffect(() => {
     const element = box.current;
@@ -345,7 +446,7 @@ function LivePreview({ draft, franchise, platform, upright }: { draft: OutletCon
   }, []);
 
   return (
-    <div class="welcome-preview" ref={box} style={{ height: `${Math.round(screen.height * scale)}px` }}>
+    <div class={`welcome-preview${editStart ? ' editing' : ''}`} ref={box} style={{ height: `${Math.round(screen.height * scale)}px` }}>
       <iframe
         ref={frame}
         src={`${location.pathname}${PREVIEW_ADDRESS}`}
