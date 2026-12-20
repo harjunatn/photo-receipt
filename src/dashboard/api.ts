@@ -76,6 +76,9 @@ export interface VoucherRow {
 
 export type PaymentStatus = 'pending' | 'paid' | 'expired' | 'failed';
 
+/** Sessions paid with the shop's own QRIS picture: those staff confirmed with their PIN, and those started without. */
+export type StaticQrisStatus = 'all' | 'confirmed' | 'unconfirmed';
+
 /** One automatic QRIS charge, whether or not it was paid. */
 export interface PaymentRow {
   id: string;
@@ -405,6 +408,8 @@ export interface OwnerApi {
   /** The download state of several sessions at once, keyed by share code. */
   shareStates(codes: string[]): Promise<Record<string, ShareState>>;
   listPayments(status: PaymentStatus | 'all' | 'orphan', offset: number, limit: number): Promise<Page<PaymentRow>>;
+  /** Sessions paid with the shop's own QRIS picture (static QRIS), newest first. No payment provider is behind them. */
+  listStaticQris(status: StaticQrisStatus, offset: number, limit: number): Promise<Page<Tx>>;
   voucherCounts(): Promise<Record<VoucherStatus, number>>;
   listVouchers(filter: VoucherFilter, offset: number, limit: number): Promise<Page<VoucherRow>>;
   createVouchers(rows: { code: string; label: string | null; expires_at: string | null }[]): Promise<void>;
@@ -917,6 +922,19 @@ export function createSupabaseApi(db: SupabaseClient, account: Account, franchis
         })),
         total: result.count ?? 0,
       };
+    },
+    async listStaticQris(status, offset, limit) {
+      // A QRIS session with no automatic payment linked: paid with the QR picture, as staff saw it.
+      let query = db
+        .from('transactions')
+        .select('id,device_id,device_name,at,session_no,frame,package,price,method,voucher_code,prints,share_code,staff_confirmed', { count: 'exact' })
+        .eq('franchise_id', fid)
+        .eq('method', 'qris')
+        .is('payment_id', null);
+      if (status !== 'all') query = query.eq('staff_confirmed', status === 'confirmed');
+      const result = await query.order('at', { ascending: false }).range(offset, offset + limit - 1);
+      const rows = unwrap(result) as unknown as Omit<Tx, 'payment_status'>[];
+      return { rows: rows.map((row) => ({ ...row, payment_status: null })), total: result.count ?? 0 };
     },
     async shareStates(codes) {
       if (codes.length === 0) return {};

@@ -508,6 +508,8 @@ function createDemoApi(
       const device = devices[(random() < 0.5 ? 0 : random() < 0.75 ? 1 : 2) % devices.length];
       const double = random() < 0.25;
       const method = methods[Math.floor(random() * methods.length)];
+      // Some QRIS guests pay with the shop's own QR picture (static QRIS): no automatic payment behind those.
+      const pictureQr = method === 'qris' && n % 4 === 1;
       transactions.push({
         id: `${franchise.id}-tx-${back}-${n}`,
         device_id: device.id,
@@ -521,9 +523,9 @@ function createDemoApi(
         voucher_code: method === 'voucher' ? `FOTO-${newDeviceCode()}` : null,
         prints: double ? 2 : 1,
         share_code: back < 7 ? newShareCode() : null,
-        // A few cash sessions were taken without the staff PIN, to show how they are marked.
-        staff_confirmed: !(method === 'cash' && n % 5 === 0),
-        payment_status: method === 'qris' ? 'paid' : null,
+        // A few cash and static QRIS sessions were taken without the staff PIN, to show how they are marked.
+        staff_confirmed: !((method === 'cash' && n % 5 === 0) || (pictureQr && n === 9)),
+        payment_status: method === 'qris' && !pictureQr ? 'paid' : null,
       });
       // Now and then a second guest in the photo buys a copy of their own: a row for that payment alone.
       if (!double && n % 7 === 3) {
@@ -576,9 +578,9 @@ function createDemoApi(
     updated_at: null,
   };
 
-  // Every QRIS session has a paid charge; a few charges ran out unpaid, and one was paid without a session.
+  // Every automatic QRIS session has a paid charge; a few charges ran out unpaid, and one was paid without a session.
   const payments: PaymentRow[] = transactions
-    .filter((tx) => tx.method === 'qris')
+    .filter((tx) => tx.method === 'qris' && tx.payment_status === 'paid')
     .slice(0, 60)
     .flatMap((tx, i) => {
       const base = { device_name: tx.device_name, package_name: tx.package, amount: tx.price, partner_ref: `FS${String(100000 + i)}`, provider_ref: `DK${String(700000 + i)}` };
@@ -763,6 +765,12 @@ function createDemoApi(
     async listPayments(status, offset, limit) {
       const rows = payments.filter((row) =>
         status === 'all' ? true : status === 'orphan' ? row.status === 'paid' && !row.has_session : row.status === status,
+      );
+      return { rows: rows.slice(offset, offset + limit), total: rows.length };
+    },
+    async listStaticQris(status, offset, limit) {
+      const rows = transactions.filter(
+        (tx) => tx.method === 'qris' && tx.payment_status === null && (status === 'all' || (tx.staff_confirmed !== false) === (status === 'confirmed')),
       );
       return { rows: rows.slice(offset, offset + limit), total: rows.length };
     },
