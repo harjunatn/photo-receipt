@@ -103,6 +103,13 @@ export interface Settings {
     sound: boolean;
     /** Let guests pick a photo style (normal, sketch, comic…) before printing. */
     guestStyles: boolean;
+    /**
+     * A digital zoom into the camera, for a tablet in a box whose edge the camera sees: 1 to 3, and where the part kept
+     * lies (-100 … 100 across and down, in the camera's own picture). See lib/cameraView.
+     */
+    cameraZoom: number;
+    cameraX: number;
+    cameraY: number;
   };
   frames: {
     /** Ids of the frames guests can choose, in the order they are shown. */
@@ -261,6 +268,9 @@ export const DEFAULT_SETTINGS: Settings = {
     cameraId: '',
     sound: true,
     guestStyles: true,
+    cameraZoom: 1,
+    cameraX: 0,
+    cameraY: 0,
   },
   frames: {
     active: ['klasik', 'kolase', 'film', 'polaroid', 'nota', 'pesta', 'potret'],

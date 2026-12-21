@@ -1,3 +1,4 @@
+import { WHOLE_PICTURE, viewWindow, type CameraView } from './cameraView';
 import { drawDemoScene } from './demoScene';
 
 export interface CameraHandle {
@@ -66,25 +67,27 @@ export async function listCameras(): Promise<{ id: string; label: string }[]> {
 }
 
 /**
- * Copies the whole current video frame. It is cropped to a frame's photo shape
- * only when the receipt is drawn (centered, the same way the viewfinder crops
- * it), so the guest can still switch to another frame afterwards.
+ * Copies the current video frame: all of it, or the part the tablet's camera zoom
+ * keeps. It is cropped to a frame's photo shape only when the receipt is drawn
+ * (centered, the same way the viewfinder crops it), so the guest can still switch
+ * to another frame afterwards.
  */
-export function grabFrame(video: HTMLVideoElement, mirror: boolean, longSide = 1600): HTMLCanvasElement {
+export function grabFrame(video: HTMLVideoElement, mirror: boolean, longSide = 1600, view: CameraView = WHOLE_PICTURE): HTMLCanvasElement {
   const vw = video.videoWidth;
   const vh = video.videoHeight;
   if (!vw || !vh) throw new Error('Kamera belum siap.');
 
-  const scale = Math.min(1, longSide / Math.max(vw, vh));
+  const part = viewWindow(vw, vh, view);
+  const scale = Math.min(1, longSide / Math.max(part.sw, part.sh));
   const canvas = document.createElement('canvas');
-  canvas.width = Math.round(vw * scale);
-  canvas.height = Math.round(vh * scale);
+  canvas.width = Math.round(part.sw * scale);
+  canvas.height = Math.round(part.sh * scale);
   const ctx = canvas.getContext('2d')!;
   if (mirror) {
     ctx.translate(canvas.width, 0);
     ctx.scale(-1, 1);
   }
-  ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+  ctx.drawImage(video, part.sx, part.sy, part.sw, part.sh, 0, 0, canvas.width, canvas.height);
   return canvas;
 }
 

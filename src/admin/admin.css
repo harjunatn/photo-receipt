@@ -170,6 +170,35 @@ html.booth .admin .admin-alerts {
   padding: 16px var(--gutter) 0;
 }
 
+/* ---------- Camera zoom check ---------- */
+
+html.booth .admin .camera-check {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+}
+
+/* The camera as a photo taken now keeps it: the zoomed part only. */
+html.booth .admin .camera-check-view {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  border-radius: 14px;
+  background: var(--ink);
+}
+
+html.booth .admin .camera-check-view video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+html.booth .admin .camera-check-view .mirrored {
+  transform: scaleX(-1);
+}
+
 /* ---------- Page and cards ---------- */
 
 html.booth .admin .admin-body {

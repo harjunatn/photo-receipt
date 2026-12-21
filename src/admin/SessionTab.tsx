@@ -2,6 +2,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { DEMO_CAMERA_ID, listCameras } from '../lib/camera';
 import { useSettings } from '../lib/settings';
 import { edit } from './actions';
+import { CameraZoom } from './CameraZoom';
 import { Check, NumberField, Segmented } from './fields';
 import { CardFlow } from '../ui/CardFlow';
 
@@ -103,6 +104,8 @@ export function SessionTab() {
         {permission === 'denied' && <span class="tag big err">Akses kamera ditolak</span>}
         {permission === 'prompt' && <span class="tag big">Izin kamera belum diberikan</span>}
       </section>
+
+      <CameraZoom />
     </CardFlow>
   );
 }

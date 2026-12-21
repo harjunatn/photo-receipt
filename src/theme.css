@@ -565,10 +565,17 @@ html.booth .dialog h2 {
   line-height: 1.1;
 }
 
+/* Always the brand's blue, not the outlet's accent colour: empty as a ring, filled as a dot. */
 html.booth .pin-dots i {
   width: 14px;
   height: 14px;
   border-width: 2px;
+  border-color: var(--blue);
+}
+
+html.booth .pin-dots i.filled {
+  border-color: var(--blue);
+  background: var(--blue);
 }
 
 html.booth .pinpad .key {

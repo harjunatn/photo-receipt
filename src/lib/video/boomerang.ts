@@ -3,6 +3,7 @@
  * backwards a few times, sped up. The camera's preview is already a video, so
  * the booth only has to keep a burst of pictures from it.
  */
+import { isWholePicture, viewWindow, WHOLE_PICTURE, type CameraView } from '../cameraView';
 import { blockSize, drawCover, encodeVideo } from './encode';
 
 export const BOOMERANG = {
@@ -54,15 +55,23 @@ export interface BurstOptions {
 
 /**
  * Keeps `frames` pictures from the live camera, `intervalMs` apart, already
- * scaled down. `onProgress` gets 0…1 as the burst goes.
+ * scaled down: all of each picture, or the part the tablet's camera zoom keeps.
+ * `onProgress` gets 0…1 as the burst goes.
  */
 export async function recordBurst(
   video: HTMLVideoElement,
   onProgress?: (done: number) => void,
   options: BurstOptions = BOOMERANG,
+  view: CameraView = WHOLE_PICTURE,
 ): Promise<ImageBitmap[]> {
   if (!video.videoWidth || !video.videoHeight) throw new Error('Kamera belum siap.');
-  const size = boomerangSize(video.videoWidth, video.videoHeight, options.longSide);
+  const part = viewWindow(video.videoWidth, video.videoHeight, view);
+  const size = boomerangSize(part.sw, part.sh, options.longSide);
+  const resize = { resizeWidth: size.width, resizeHeight: size.height, resizeQuality: 'medium' } as const;
+  const take = () =>
+    isWholePicture(view)
+      ? createImageBitmap(video, resize)
+      : createImageBitmap(video, Math.round(part.sx), Math.round(part.sy), Math.round(part.sw), Math.round(part.sh), resize);
   const pictures: ImageBitmap[] = [];
   const started = performance.now();
   try {
@@ -70,7 +79,7 @@ export async function recordBurst(
       const due = started + i * options.intervalMs;
       const wait = due - performance.now();
       if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
-      pictures.push(await createImageBitmap(video, { resizeWidth: size.width, resizeHeight: size.height, resizeQuality: 'medium' }));
+      pictures.push(await take());
       onProgress?.((i + 1) / options.frames);
     }
   } catch (cause) {
@@ -81,8 +90,8 @@ export async function recordBurst(
 }
 
 /** Starts a photo's burst without waiting for it; a burst that fails is simply missing (null). */
-export function recordPhotoBurst(video: HTMLVideoElement): Promise<ImageBitmap[] | null> {
-  return recordBurst(video, undefined, PHOTO_BURST).catch(() => null);
+export function recordPhotoBurst(video: HTMLVideoElement, view: CameraView = WHOLE_PICTURE): Promise<ImageBitmap[] | null> {
+  return recordBurst(video, undefined, PHOTO_BURST, view).catch(() => null);
 }
 
 /** Frees the pictures of a burst that will not be used, once it has finished. */

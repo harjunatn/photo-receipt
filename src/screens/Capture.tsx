@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { grabFrame, startCamera, type CameraHandle } from '../lib/camera';
+import { cameraView, viewTransform } from '../lib/cameraView';
 import { pokeIdle, secondsIdle, useIdle } from '../lib/kiosk';
 import type { FrameDef } from '../lib/receipt/frames';
 import type { Shot } from '../lib/session';
 import { useSettings } from '../lib/settings';
 import { sound } from '../lib/sound';
 import { sleep } from '../lib/util';
-import { makeBoomerang, PHOTO_BURST, recordBurst, recordPhotoBurst, releaseBurst } from '../lib/video/boomerang';
+import { BOOMERANG, makeBoomerang, PHOTO_BURST, recordBurst, recordPhotoBurst, releaseBurst } from '../lib/video/boomerang';
 import { Overlay, Steps } from '../ui/components';
 
 interface Props {
@@ -62,6 +63,9 @@ export function Capture({ frame, shots: initialShots, targets, retake, boomerang
   const [boom, setBoom] = useState<Boom | null>(null);
   const [recorded, setRecorded] = useState(0);
   const ratio = frame.slots[current] ?? 4 / 3;
+  // The tablet's camera zoom (for a booth built into a box): the guest sees, and every picture keeps, the same part.
+  const view = cameraView(session);
+  const [videoAspect, setVideoAspect] = useState(0);
   const withBoomerang = boomerang !== null && !retake;
 
   useEffect(() => {
@@ -116,7 +120,7 @@ export function Capture({ frame, shots: initialShots, targets, retake, boomerang
           // The burst starts a moment before the shutter, while the guests hold their pose.
           await sleep(1000 - PHOTO_BURST.leadMs);
           if (unmounted.current) return;
-          burst = recordPhotoBurst(video.current);
+          burst = recordPhotoBurst(video.current, view);
           await sleep(PHOTO_BURST.leadMs);
         } else {
           await sleep(1000);
@@ -124,11 +128,11 @@ export function Capture({ frame, shots: initialShots, targets, retake, boomerang
         if (unmounted.current) return;
       }
       setCount(null);
-      if (bursts && !burst && video.current) burst = recordPhotoBurst(video.current);
+      if (bursts && !burst && video.current) burst = recordPhotoBurst(video.current, view);
 
       let canvas: HTMLCanvasElement;
       try {
-        canvas = grabFrame(video.current!, session.mirrorPhoto);
+        canvas = grabFrame(video.current!, session.mirrorPhoto, undefined, view);
       } catch (cause) {
         setError(cause instanceof Error ? cause.message : 'Foto gagal diambil.');
         setPhase('error');
@@ -176,7 +180,7 @@ export function Capture({ frame, shots: initialShots, targets, retake, boomerang
     setRecorded(0);
     setBoom('rec');
     try {
-      const pictures = await recordBurst(video.current!, setRecorded);
+      const pictures = await recordBurst(video.current!, setRecorded, BOOMERANG, view);
       sound.shutter();
       return { clip: makeBoomerang(pictures, session.mirrorPhoto, boomerang?.caption ?? '').catch(() => null) };
     } catch {
@@ -231,7 +235,16 @@ export function Capture({ frame, shots: initialShots, targets, retake, boomerang
       <div class="capture">
         <div class="viewfinder-wrap">
           <div class={`viewfinder ${boom === 'rec' ? 'recording' : ''}`} style={{ '--ratio': String(ratio) }}>
-            <video ref={video} class={session.mirrorPreview ? 'mirrored' : ''} autoplay playsinline muted />
+            <video
+              ref={video}
+              class={session.mirrorPreview ? 'mirrored' : ''}
+              style={{ transform: viewTransform(view, videoAspect || ratio, ratio, session.mirrorPreview) }}
+              onLoadedMetadata={(event) => setVideoAspect(event.currentTarget.videoWidth / (event.currentTarget.videoHeight || 1))}
+              onResize={(event) => setVideoAspect(event.currentTarget.videoWidth / (event.currentTarget.videoHeight || 1))}
+              autoplay
+              playsinline
+              muted
+            />
             {frozen && <img src={frozen} class={flipStill ? 'mirrored' : ''} alt="" />}
             <span class="pill shot-label">{boom ? 'Boomerang' : `Foto ${current + 1} dari ${frame.slots.length}`}</span>
             {boom === 'intro' && (
