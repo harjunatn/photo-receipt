@@ -1,5 +1,6 @@
 import { AwsClient } from 'aws4fetch';
 import { describe, expect, it } from 'vitest';
+import { SHARE_DAYS } from '../src/lib/cloud/shared';
 import { presignUrl } from '../supabase/functions/_shared/s3.ts';
 import { accountIdFrom, handleShareGet, handleShareUpload, readShareEnv, type ShareEnv } from '../supabase/functions/_shared/share.ts';
 
@@ -63,7 +64,7 @@ function world() {
       calls.push(name);
       if (name === 'share_claim') {
         if (args.p_token !== 'tablet-a' && args.p_token !== 'tablet-b') return json({ error: 'unpaired' });
-        const row = shares.get(args.p_code) ?? { device: args.p_token, files: {}, created_at: NOW.toISOString(), expires_at: new Date(NOW.getTime() + 3 * 86_400_000).toISOString() };
+        const row = shares.get(args.p_code) ?? { device: args.p_token, files: {}, created_at: NOW.toISOString(), expires_at: new Date(NOW.getTime() + SHARE_DAYS * 86_400_000).toISOString() };
         shares.set(args.p_code, row);
         return json(row.device === args.p_token ? { ok: true, expires_at: row.expires_at } : { error: 'taken' });
       }
@@ -231,7 +232,7 @@ describe('share-get', () => {
     const { fetchFn } = await uploaded(['thumb']);
     expect(((await handleShareGet({ code: 'abc234defg56' }, env(), fetchFn, now)).body.shares as { status: string }[])[0].status).toBe('pending');
     expect(((await handleShareGet({ code: 'zzzzzzzzzzzz' }, env(), fetchFn, now)).body.shares as { status: string }[])[0].status).toBe('pending');
-    const later = () => new Date(NOW.getTime() + 4 * 86_400_000);
+    const later = () => new Date(NOW.getTime() + (SHARE_DAYS + 1) * 86_400_000);
     const expired = (await handleShareGet({ code: 'abc234defg56' }, env(), fetchFn, later)).body.shares as { status: string; files?: unknown }[];
     expect(expired[0].status).toBe('expired');
     expect(expired[0].files).toBeUndefined();

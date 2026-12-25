@@ -309,7 +309,7 @@ export function applyDeviceSettings(settings: Settings, saved: unknown): Setting
  * Days a guest's digital copies stay downloadable. Must match the lifecycle rule
  * on the R2 bucket and the interval in share_claim (supabase/schema.sql).
  */
-export const SHARE_DAYS = 3;
+export const SHARE_DAYS = 7;
 
 /** Lower-case letters and digits that cannot be confused with each other (no l/1, o/0). */
 const SHARE_ALPHABET = 'abcdefghijkmnpqrstuvwxyz23456789';

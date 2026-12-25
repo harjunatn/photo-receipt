@@ -325,7 +325,7 @@ Sesudah terpasang:
   internet**; QRIS dan tunai tidak. Voucher hanya berlaku di tablet franchise yang membuatnya.
 - Satu kode perangkat untuk satu tablet. Memasangkan tablet lain dengan kode yang sama melepas tablet sebelumnya, dan
   tablet baru itu memakai pengaturan tablet sebelumnya (lihat di atas).
-- Hasil foto berframe setiap sesi dikirim ke Cloudflare R2 dan dihapus otomatis setelah 3 hari (lihat *Unduh foto
+- Hasil foto berframe setiap sesi dikirim ke Cloudflare R2 dan dihapus otomatis setelah 7 hari (lihat *Unduh foto
   lewat QR*).
 
 Paket gratis Supabase menjeda proyek yang tidak dipakai sekitar seminggu. Booth yang dipakai rutin tidak kena; setelah
@@ -334,7 +334,7 @@ libur panjang, bangunkan proyeknya dari dashboard Supabase (transaksi yang menun
 ## Unduh foto lewat QR (Cloudflare R2)
 
 Setiap sesi selalu mendapat kode QR unduhan. Tamu men-scan-nya dan membuka halaman berisi **foto berwarna dengan frame**
-(tata letak sama dengan struk, resolusi 1080 piksel), bisa diunduh selama **3 hari**. Setelah itu berkasnya dihapus
+(tata letak sama dengan struk, resolusi 1080 piksel), bisa diunduh selama **7 hari**. Setelah itu berkasnya dihapus
 otomatis.
 
 Kode QR-nya selalu muncul di layar akhir sesi, di tab **Riwayat** dan **Transaksi** tablet, dan di dashboard →
@@ -373,7 +373,7 @@ Letak menu di bawah ini ditulis dari ingatan dan bisa sedikit berbeda di dashboa
 
 1. Cloudflare → **R2** → aktifkan R2 (Cloudflare biasanya meminta kartu atau PayPal walaupun tetap di kuota gratis).
 2. **Create bucket**, misalnya `hello-snaply-hasil`.
-3. Bucket → **Settings → Object lifecycle rules → Add rule**: awalan (prefix) `s/`, hapus objek setelah **3 hari**.
+3. Bucket → **Settings → Object lifecycle rules → Add rule**: awalan (prefix) `s/`, hapus objek setelah **7 hari**.
 4. Bucket → **Settings → CORS policy**, isi (ganti alamatnya dengan alamat Vercel-mu):
 
    ```json
@@ -393,8 +393,8 @@ Letak menu di bawah ini ditulis dari ingatan dan bisa sedikit berbeda di dashboa
 7. Selesai: setiap sesi langsung mendapat kode QR unduhan. Di dashboard → **Pengaturan → Unduh foto lewat QR** bisa
    dipilih apakah kodenya juga dicetak di struk.
 
-Masa simpan 3 hari tertulis di tiga tempat yang harus sama: aturan hapus di bucket R2, `SHARE_DAYS` di
-[`src/lib/cloud/shared.ts`](src/lib/cloud/shared.ts), dan `interval '3 days'` di fungsi `share_claim` pada
+Masa simpan 7 hari tertulis di tiga tempat yang harus sama: aturan hapus di bucket R2, `SHARE_DAYS` di
+[`src/lib/cloud/shared.ts`](src/lib/cloud/shared.ts), dan `interval '7 days'` di fungsi `share_claim` pada
 [`supabase/schema.sql`](supabase/schema.sql).
 
 ## Versi koran di halaman unduh
@@ -436,7 +436,7 @@ pemilik platform lewat API key-nya. Fitur ini dijual per franchise, jadi dinyala
   `1K`). Mengubah secret tidak butuh deploy ulang.
 - **Yang berubah saat menyala:** tablet franchise itu ikut mengunggah foto tiap jepretan tanpa frame (paling banyak 6, sisi
   terpanjang 1280 px), karena kalau hasil ber-frame yang dikirim, AI ikut menggambar ulang frame dan tulisannya. Foto
-  polos dan hasil AI disimpan di R2 bersama berkas sesi lain dan terhapus setelah 3 hari.
+  polos dan hasil AI disimpan di R2 bersama berkas sesi lain dan terhapus setelah 7 hari.
 - **Penjagaan biaya, semuanya di server:** satu hasil per kode QR; percobaan yang gagal atau ditolak AI tidak memakai
   jatah, tetapi setelah tiga kali gagal tawarannya ditutup; batas bulanan per franchise; dan tamu hanya bisa mengirim
   nama gaya dari daftar, bukan perintah sendiri (teks perintahnya ada di
@@ -689,11 +689,11 @@ bisa dimatikan sepenuhnya di tab **Riwayat**. Ke Supabase yang dikirim hanya cat
 cara bayar, kode voucher) dan status tablet.
 
 Hasil foto berframe setiap sesi, satu foto kecil untuk daftar transaksi, dan (kalau harganya termasuk video) boomerang
-serta video slideshow dikirim ke Cloudflare R2 dan dihapus otomatis setelah 3 hari. Selama itu fotonya bisa dibuka oleh
+serta video slideshow dikirim ke Cloudflare R2 dan dihapus otomatis setelah 7 hari. Selama itu fotonya bisa dibuka oleh
 tamu pemegang kode QR-nya, admin franchise itu, dan superadmin.
 
 Untuk franchise yang **Edit foto AI**-nya dinyalakan, foto tiap jepretan tanpa frame juga dikirim ke R2 (ikut terhapus
-setelah 3 hari).
+setelah 7 hari).
 Satu foto baru dikirim ke layanan AI Google saat tamu sendiri menekan **Buat versi AI** di halaman unduh, dan halaman
 itu mengatakannya di dekat tombolnya. Pada pemakaian API berbayar, Google menyatakan tidak memakai kiriman untuk
 melatih modelnya, tetapi menyimpan log sementara untuk mendeteksi penyalahgunaan; semua hasilnya diberi watermark tak

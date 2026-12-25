@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { PGlite } from '@electric-sql/pglite';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { SHARE_DAYS } from '../src/lib/cloud/shared';
 
 /**
  * The database schema run in a real Postgres (PGlite), to check what matters most
@@ -559,6 +560,23 @@ describe('tablets', () => {
       expect(brands).toEqual({ aaaaaaaaaaa2: 'Ani Snap', bbbbbbbbbbb3: 'Budi Booth' });
       expect(found.platform.name).toBe('jepretin');
     });
+  });
+
+  it('keep a session downloadable for the days the receipt promises, also one from when that was three days', async () => {
+    const days = `select extract(epoch from expires_at - created_at)::int / 86400 r from shares where code = $1`;
+    const codes = ['days00000001', 'days00000002', 'days00000003'];
+    await asRole('service_role', async () => {
+      for (const code of codes) expect((await one(`select share_claim($1, $2) r`, [tokenA, code])).ok).toBe(true);
+    });
+    expect(await one(days, [codes[0]])).toBe(SHARE_DAYS);
+    // Two sessions from before: one still there, one whose files the storage has deleted already.
+    await db.query(`update shares set created_at = now() - interval '2 days', expires_at = now() + interval '1 day' where code = $1`, [codes[1]]);
+    await db.query(`update shares set created_at = now() - interval '4 days', expires_at = now() - interval '1 day' where code = $1`, [codes[2]]);
+    await db.exec(SCHEMA);
+    expect(await one(days, [codes[0]])).toBe(SHARE_DAYS);
+    expect(await one(days, [codes[1]])).toBe(SHARE_DAYS);
+    expect(await one(days, [codes[2]])).toBe(3);
+    await db.query(`delete from shares where code = any($1::text[])`, [codes]);
   });
 
   it('guard the AI edit: only for a franchise that has it, one result per session, three tries, and that franchise\'s monthly limit', async () => {

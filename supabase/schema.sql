@@ -385,7 +385,7 @@ create table if not exists public.vouchers (
 );
 create index if not exists vouchers_created on public.vouchers (franchise_id, created_at desc);
 
--- Hasil foto digital yang bisa diunduh tamu lewat QR di struk, selama 3 hari (sama dengan aturan hapus di R2).
+-- Hasil foto digital yang bisa diunduh tamu lewat QR di struk, selama 7 hari (sama dengan aturan hapus di R2).
 -- Berkasnya ada di Cloudflare R2; di sini hanya catatan berkas mana yang sudah terunggah.
 create table if not exists public.shares (
   -- Kode acak yang tercetak di struk (12 huruf/angka kecil). Sulit ditebak, jadi menjadi kuncinya.
@@ -399,6 +399,10 @@ create table if not exists public.shares (
   expires_at timestamptz not null
 );
 create index if not exists shares_franchise on public.shares (franchise_id, created_at desc);
+-- Masa simpan dulu 3 hari. Sesi yang berkasnya masih ada ikut menjadi 7 hari; yang sudah lewat tidak dihidupkan
+-- lagi, karena berkasnya sudah dihapus R2.
+update public.shares set expires_at = created_at + interval '7 days'
+  where expires_at > now() and expires_at < created_at + interval '7 days';
 
 -- Edit foto AI di halaman unduh tamu: satu baris untuk tiap percobaan mengubah satu foto sesi dengan satu gaya.
 -- Dipakai untuk jatah (satu hasil per sesi), batas per franchise per bulan, dan hitungan biaya pemilik platform.
@@ -1886,7 +1890,7 @@ $$;
 -- ---------------------------------------------------------------- hasil foto (hanya untuk Edge Functions)
 
 -- Mendaftarkan kode hasil foto untuk tablet ini sebelum berkasnya diunggah. Kode yang sudah
--- dipakai tablet lain ditolak. Masa simpan 3 hari dihitung sejak pendaftaran pertama; samakan dengan
+-- dipakai tablet lain ditolak. Masa simpan 7 hari dihitung sejak pendaftaran pertama; samakan dengan
 -- aturan hapus otomatis di bucket R2 dan SHARE_DAYS di src/lib/cloud/shared.ts.
 create or replace function public.share_claim(p_token text, p_code text)
 returns jsonb
@@ -1909,7 +1913,7 @@ begin
     return jsonb_build_object('error', 'too-many');
   end if;
   insert into shares (code, franchise_id, device_id, device_name, expires_at)
-  values (p_code, d.franchise_id, d.id, d.name, now() + interval '3 days')
+  values (p_code, d.franchise_id, d.id, d.name, now() + interval '7 days')
   on conflict (code) do nothing;
   select * into s from shares where code = p_code;
   if s.device_id is distinct from d.id then
